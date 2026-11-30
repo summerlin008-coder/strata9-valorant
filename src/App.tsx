@@ -398,7 +398,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.1</span>
+              <span className="version-pill">v1.3</span>
               <span className="series-sep">·</span>
               <span className="series-title">{activeSeries.title}</span>
             </div>

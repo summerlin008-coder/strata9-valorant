@@ -313,10 +313,19 @@ body,
   height: 100%;
 }
 
-.canvas-overlay-badge {
+.canvas-top-left-stack {
   position: absolute;
   top: 10px;
   left: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.canvas-overlay-badge {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -328,6 +337,250 @@ body,
   font-weight: 600;
   color: var(--text-secondary);
   pointer-events: none;
+}
+
+/* Live Tactical Phase Banner */
+.tactical-phase-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(9, 13, 22, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.playbook-tag {
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+
+.phase-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.phase-default {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.phase-control {
+  color: #22d3ee;
+  background: rgba(6, 182, 212, 0.16);
+  border-color: rgba(6, 182, 212, 0.35);
+}
+
+.phase-execute {
+  color: #fb7185;
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.phase-post-plant {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.phase-retake {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+/* Canvas Player Hover Tooltip */
+.player-hover-tooltip {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(9, 13, 22, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tooltip-team-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tooltip-team-dot.c9 {
+  background: #00aeef;
+  box-shadow: 0 0 6px rgba(0, 174, 239, 0.7);
+}
+
+.tooltip-team-dot.opp {
+  background: #ff4655;
+  box-shadow: 0 0 6px rgba(255, 70, 85, 0.7);
+}
+
+.tooltip-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.tooltip-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tooltip-hp {
+  color: #34d399;
+  font-family: var(--font-mono, monospace);
+}
+
+.tooltip-hp.dead {
+  color: #f87171;
+}
+
+.tooltip-sep {
+  color: var(--text-muted);
+}
+
+.tooltip-weapon {
+  color: var(--text-secondary);
+}
+
+.tooltip-spike-badge {
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+/* Compact Tactical Legend Strip (docked slim 24px row) */
+.tactical-legend-strip {
+  height: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.legend-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.swatch-c9 {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00aeef;
+}
+
+.swatch-opp {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4655;
+}
+
+.swatch-cone {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 9px solid rgba(148, 163, 184, 0.75);
+}
+
+.swatch-smoke {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.45);
+  border: 1px solid #94a3b8;
+}
+
+.swatch-flash {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #facc15;
+  box-shadow: 0 0 5px rgba(250, 204, 21, 0.7);
+}
+
+.swatch-recon {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.2);
+}
+
+.swatch-molly {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(251, 146, 60, 0.45);
+  border: 1px solid #fb923c;
+}
+
+.swatch-spike {
+  width: 7px;
+  height: 7px;
+  background: #f59e0b;
+  transform: rotate(45deg);
 }
 
 .badge-dot {

@@ -38,3 +38,13 @@
 - Implemented exact Riot `worldToMinimap` transform (`gridParser.test.ts` + `scouting.test.ts` + `mapViewport.test.ts`: 19/19 PASS).
 - **Self-audit findings carried into `v1.2`:** Legacy player waypoints clipped walls on Ascent A-Main and spawned out-of-bounds on Haven.
 - **Next iteration (`v1.2`) focus:** Route every player path strictly through walkable corridors verified against the PNG alpha mask (0% wall-clipping unit test!), rebuild Ascent (8 rounds) & Haven (6 rounds) with authentic VCT pro roles (1-3-1 Default, A-Split, Mid-to-B, Fakes, Retakes), and add a live Tactical Phase HUD.
+
+## v1.2 — Zero-Wall-Clip Corridor Routing & Authentic VCT Pro Playbooks
+- Rebuilt all 8 Ascent rounds and 6 Haven rounds using A* corridor routing over the real Riot PNG alpha walkability mask: authentic **1-3-1 Defaults, flank lurkers, A-Splits, Mid-to-B splits, A-Main utility fakes, Eco surges, and 3v3 Retakes**.
+- Added `src/engine/walkability.test.ts` decoding `public/maps/ascent.png` and `public/maps/haven.png` to mathematically enforce **0 wall-clips, 0 midpoint wall-clips, and >=0.025 spawn separation** across all 14 rounds (**21/21 Vitest PASS**).
+
+## v1.3 — Broadcast-Grade Clarity Layer & Live Release
+- Added **Live Tactical Phase Banner** (dynamic playbook tag + color-coded `DEFAULT / CONTROL / EXECUTE / POST_PLANT / RETAKE` phase pill, bilingual `EN / 中文`).
+- Docked a slim **24px Tactical Legend Strip** below the canvas (`C9`, `OPP`, `Aim Cone`, `Smoke`, `Flash`, `Recon`, `Molly`, `Spike`).
+- Added **Canvas Player Hover Tooltip** showing agent, role, HP, weapon, and Spike status on hover.
+- Fixed `tsconfig.json` test exclusions (`tsc -b && vite build`: **0 errors**), tagged `v1.3`, and deployed to GitHub Pages.

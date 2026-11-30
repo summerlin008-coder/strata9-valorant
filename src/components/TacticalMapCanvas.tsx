@@ -15,7 +15,7 @@ import {
   type MapViewport,
   normalizedToCanvas,
 } from '../maps/mapViewport';
-import type { MapId, PlayerSample, RoundData } from '../types/telemetry';
+import type { MapId, PlayerSample, RoundData, TacticalPhaseCode } from '../types/telemetry';
 
 export { clientToNormalized, computeMapViewport, normalizedToCanvas };
 
@@ -382,6 +382,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const [shapes, setShapes] = useState<DrawShape[]>([]);
     const [pinFeedback, setPinFeedback] = useState(false);
     const [mapImageVersion, setMapImageVersion] = useState(0);
+    const [hoveredPlayer, setHoveredPlayer] = useState<{
+      player: PlayerSample;
+      x: number;
+      y: number;
+      canvasWidth: number;
+      canvasHeight: number;
+    } | null>(null);
     const activeShapeRef = useRef<DrawShape | null>(null);
     const mapImagesRef = useRef<Partial<Record<MapId, HTMLImageElement>>>({});
 
@@ -883,6 +890,61 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         : 'Pin to Brief',
   };
 
+  const handleCanvasMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (whiteboardOn) {
+        if (hoveredPlayer) setHoveredPlayer(null);
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const viewport = computeMapViewport(rect.width, rect.height);
+      const players = interpolatePlayers(round, currentTime);
+
+      let closest: { player: PlayerSample; x: number; y: number; dist: number } | null = null;
+      for (const p of players) {
+        const pt = normalizedToCanvas(p.x, p.y, viewport);
+        const dist = Math.hypot(pt.x - mouseX, pt.y - mouseY);
+        if (dist <= 18 && (!closest || dist < closest.dist)) {
+          closest = { player: p, x: pt.x, y: pt.y, dist };
+        }
+      }
+
+      if (closest) {
+        setHoveredPlayer({
+          player: closest.player,
+          x: closest.x,
+          y: closest.y,
+          canvasWidth: rect.width,
+          canvasHeight: rect.height,
+        });
+      } else if (hoveredPlayer) {
+        setHoveredPlayer(null);
+      }
+    },
+    [whiteboardOn, hoveredPlayer, mapId, round, currentTime]
+  );
+
+  const handleCanvasMouseLeave = useCallback(() => {
+    setHoveredPlayer(null);
+  }, []);
+
+  const activePhase =
+    round.phases?.find((p) => currentTime >= p.startSec && currentTime <= p.endSec) ??
+    round.phases?.[round.phases.length - 1];
+  const playbookTag = lang === 'zh' ? round.playbookTagZh : round.playbookTagEn;
+  const phaseLabel = activePhase ? (lang === 'zh' ? activePhase.labelZh : activePhase.labelEn) : null;
+  const phaseCodeClass: Record<TacticalPhaseCode, string> = {
+    DEFAULT: 'phase-default',
+    CONTROL: 'phase-control',
+    EXECUTE: 'phase-execute',
+    POST_PLANT: 'phase-post-plant',
+    RETAKE: 'phase-retake',
+  };
+
   return (
     <div className="tactical-stage">
       {/* Docked Single-Row Map Stage Bar (outside map canvas, never overlaps DEF SPAWN) */}
@@ -976,7 +1038,12 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         )}
       </div>
 
-      <div ref={containerRef} className="tactical-canvas-wrap">
+      <div
+        ref={containerRef}
+        className="tactical-canvas-wrap"
+        onMouseMove={handleCanvasMouseMove}
+        onMouseLeave={handleCanvasMouseLeave}
+      >
         <canvas ref={canvasRef} className="tactical-canvas" />
         <canvas
           ref={wbCanvasRef}
@@ -986,16 +1053,102 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           onPointerUp={handlePointerUp}
         />
 
-        <div className="canvas-overlay-badge">
-          <span className="badge-dot" />
-          <span>
-            R{round.roundNumber} · C9 {round.c9Side}
-          </span>
-          <span className="badge-sep">|</span>
-          <span className="mono">
-            {round.c9ScoreAfter} – {round.oppScoreAfter}
-          </span>
+        <div className="canvas-top-left-stack">
+          <div className="canvas-overlay-badge">
+            <span className="badge-dot" />
+            <span>
+              R{round.roundNumber} · C9 {round.c9Side}
+            </span>
+            <span className="badge-sep">|</span>
+            <span className="mono">
+              {round.c9ScoreAfter} – {round.oppScoreAfter}
+            </span>
+          </div>
+
+          {(playbookTag || phaseLabel) && (
+            <div className="tactical-phase-banner">
+              {playbookTag && <span className="playbook-tag">{playbookTag}</span>}
+              {activePhase && phaseLabel && (
+                <span className={`phase-pill ${phaseCodeClass[activePhase.code]}`}>
+                  <span className="phase-pill-dot" />
+                  {phaseLabel}
+                </span>
+              )}
+            </div>
+          )}
         </div>
+
+        {hoveredPlayer && !whiteboardOn && (
+          <div
+            className="player-hover-tooltip"
+            style={{
+              left:
+                hoveredPlayer.x + 190 > hoveredPlayer.canvasWidth
+                  ? Math.max(8, hoveredPlayer.x - 186)
+                  : hoveredPlayer.x + 14,
+              top:
+                hoveredPlayer.y + 72 > hoveredPlayer.canvasHeight
+                  ? Math.max(8, hoveredPlayer.y - 64)
+                  : Math.max(8, hoveredPlayer.y - 12),
+            }}
+          >
+            <div className="tooltip-header">
+              <span
+                className={`tooltip-team-dot ${hoveredPlayer.player.team === 'C9' ? 'c9' : 'opp'}`}
+              />
+              <span className="tooltip-title">
+                {hoveredPlayer.player.name} · {hoveredPlayer.player.agent} ·{' '}
+                {hoveredPlayer.player.role}
+              </span>
+            </div>
+            <div className="tooltip-meta">
+              <span className={`tooltip-hp ${hoveredPlayer.player.alive ? '' : 'dead'}`}>
+                {hoveredPlayer.player.alive ? `${Math.round(hoveredPlayer.player.hp)} HP` : 'DEAD'}
+              </span>
+              <span className="tooltip-sep">·</span>
+              <span className="tooltip-weapon">{hoveredPlayer.player.weapon}</span>
+              {hoveredPlayer.player.hasSpike && (
+                <span className="tooltip-spike-badge">SPIKE</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Compact Tactical Legend Strip (docked slim 24px row, never covering map) */}
+      <div className="tactical-legend-strip">
+        <span className="legend-item">
+          <span className="legend-swatch swatch-c9" />
+          <span>C9</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-opp" />
+          <span>OPP</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-cone" />
+          <span>{lang === 'zh' ? '视野' : 'Aim Cone'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-smoke" />
+          <span>{lang === 'zh' ? '烟雾' : 'Smoke'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-flash" />
+          <span>{lang === 'zh' ? '闪光' : 'Flash'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-recon" />
+          <span>{lang === 'zh' ? '探测' : 'Recon'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-molly" />
+          <span>{lang === 'zh' ? '燃烧' : 'Molly'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-spike" />
+          <span>{lang === 'zh' ? '爆能器' : 'Spike'}</span>
+        </span>
       </div>
     </div>
   );

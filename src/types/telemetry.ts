@@ -79,6 +79,16 @@ export interface SpikeEvent {
   playerName: string;
 }
 
+export type TacticalPhaseCode = 'DEFAULT' | 'CONTROL' | 'EXECUTE' | 'POST_PLANT' | 'RETAKE';
+
+export interface TacticalPhase {
+  startSec: number;
+  endSec: number;
+  code: TacticalPhaseCode;
+  labelEn: string;
+  labelZh: string;
+}
+
 export interface RoundData {
   roundNumber: number;
   durationSec: number;
@@ -96,6 +106,9 @@ export interface RoundData {
   kills: KillEvent[];
   spikeEvents: SpikeEvent[];
   targetSite?: 'A' | 'B' | 'C';
+  phases?: TacticalPhase[];
+  playbookTagEn?: string;
+  playbookTagZh?: string;
 }
 
 export interface MatchSeries {
