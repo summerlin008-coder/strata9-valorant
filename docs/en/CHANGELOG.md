@@ -65,3 +65,13 @@
 - Caught and fixed CSS Grid horizontal blowout on 22-round real matches (`minmax(0, 1fr)` + `min-width: 0`), lifted `.tour-narrator-pill` (`bottom: 144px`) above the legend strip, and styled custom bilingual file pickers.
 - Verified **25/25 Vitest PASS** (including real Sentinels vs Cloud9 22R & 5Hz Cloud9 GC end-to-end integration tests), **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v1.6`) focus:** True VALORANT physics & movement tiers (`Shift-Walk 3.38 m/s`, `Rifle 5.4 m/s`, `Knife 6.75 m/s` + footstep sound rings), **Wall-Occluded 2D Line-of-Sight (LOS) Raycasting** clipped against actual Riot walls and active smokes, and an interactive **Map Distance & Rotate-Time Ruler**.
+
+
+## v1.6 — Real VALORANT Physics, Wall/Smoke-Occluded LOS Cones & Rotate-Time Ruler (Audited & Archived)
+- Added `src/engine/losEngine.ts` and `src/engine/losEngine.test.ts` (**29/29 Vitest PASS**):
+  - Extracts a `256×256` walkability mask directly from the loaded Riot minimap PNG alpha channel and performs **2D Wall- & Smoke-Occluded Line-of-Sight (LOS) Raycasting** per alive player so sightlines stop cleanly at real walls, doorways, and active smoke spheres.
+  - Upgraded **Operator** holders with extended sniper LOS range and a golden dashed laser sightline stopped cleanly at the held angle.
+  - Implemented real VALORANT physics tiers (`Knife 6.75 m/s`, `Rifle 5.40 m/s`, `Shift-Walk 3.38 m/s`) with subtle audible footstep rings when running (`>= 4.0 m/s`) and live speed/stance telemetry in the player hover tooltip.
+- Added a permanent architectural **20m Scale Bar** (`20m · Knife 3.0s · Rifle 3.7s`) and an interactive **`Ruler`** drag tool in the docked toolbar measuring real meters and exact Knife/Rifle/Walk rotate times between any two map callouts (live-verified `A-Site → B-Site · 86m · Knife 12.7s · Rifle 15.9s · Walk 25.5s`).
+- Verified **29/29 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v1.7`) focus:** Category 1 Core #1 — **Utility Placement & Placeable Ability Intelligence Engine**, prioritizing Placeables (`Vyse Shear/Arc Rose/Razorvine`, `Cypher Trapwire`, `Killjoy Alarmbot/Turret`, `Deadlock Barrier/Sonic Sensor`) with cast-to-inferred-landing 3D aim rays, spatial clusters, and hard `n/N` round ratios.

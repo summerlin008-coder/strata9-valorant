@@ -66,3 +66,13 @@
 - 自检抓出并立即修净 22 回合横条撑宽 CSS Grid 导致的横向溢出问题（`minmax(0, 1fr)` + `min-width: 0`）、导览条压住图例条问题（抬升至 `bottom: 144px`）及原生文件按钮中英混排问题。
 - 全量 **25/25 单测 PASS**（含 2 场真实官方 `.jsonl.zst` 端到端集成校验），`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 0 控制台报错。
 - **下一轮（v1.6）核心改动**：真实物理尺度与速度分级（静步/持枪跑/持刀跑 + 脚步声波环）、**基于地图透明掩码与烟雾的真实墙体遮挡视线锥（Wall-Occluded LOS Raycasting）**，以及可拖拽的 **真实米数与转点耗时标尺（Distance & Rotate-Time Ruler）**。
+
+
+## v1.6 — 真实物理尺度、墙体/烟雾遮挡视线锥与转点测距标尺（已实机验收存档）
+- 新增 `src/engine/losEngine.ts` 与 `src/engine/losEngine.test.ts`（全量 **29/29 单测 PASS**）：
+  - 基于官方 Riot 地图 PNG 透明通道实时生成 `256×256` 墙体掩码，对每位存活选手执行 **2D 墙体 + 烟雾双重遮挡视线光线投射（Wall-Occluded LOS Raycasting）**，视野锥严格止于墙角、门框与烟雾边缘，彻底告别穿墙假锥；
+  - 持 **冥驹（Operator）** 选手自动启用长距狙击视野与金色虚线狙击瞄准线，一眼分辨狙击架点线；
+  - 依据 VALORANT 真实物理速度（持刀 `6.75 m/s`、步枪 `5.40 m/s`、静步 `3.38 m/s`），对高速奔跑（`>= 4.0 m/s`）选手叠加淡化脚步声波环，悬停浮窗新增实时速度与静步/奔跑/架枪状态。
+- 画布左下角新增常驻建筑级 **20 米物理比例尺（`20m · Knife 3.0s · Rifle 3.7s`）**；工具栏新增 **`Ruler / 测距标尺`**，支持在地图任意两点间拖拽，实时显示两点报点名、真实米数与持刀/步枪/静步转点耗时（实机验证 Ascent `A-Site → B-Site · 86m · Knife 12.7s · Rifle 15.9s · Walk 25.5s`）。
+- 全量 **29/29 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
+- **下一轮（v1.7）核心改动**：紧扣 Category 1 官方赛题核心 #1——上线 **道具落点与放置类技能情报引擎（Utility Placement & Placeable Ability Intelligence）**，按官方优先级分层（Placeable 陷阱/墙/炮台 → Recon → Smokes → Stall → Flashes），在地图上可视化 **施法点 → 3D 朝向投射射线 → 推算落点簇 + 样本比（如 `9/12 rounds (75%)`）**。

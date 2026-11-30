@@ -2228,3 +2228,10 @@ body,
   border-color: var(--c9-blue);
   color: var(--c9-blue);
 }
+
+/* v1.6 Distance & Rotate-Time Ruler Hint */
+.ruler-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}

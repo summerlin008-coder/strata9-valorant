@@ -7,6 +7,15 @@ import React, {
   useState,
 } from 'react';
 import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
+import {
+  buildWalkabilityMaskFromImage,
+  castLosCone,
+  castSingleLosRay,
+  computeRotateEstimate,
+  metersToNormalizedSpan,
+  type SmokeOccluder,
+  type WalkabilityMask,
+} from '../engine/losEngine';
 import type { HeatPoint } from '../engine/scouting';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import {
@@ -201,7 +210,9 @@ function drawPlayer(
   offsetY: number,
   size: number,
   labelOffset: { dx: number; dy: number },
-  tokenOffset: { dx: number; dy: number } = { dx: 0, dy: 0 }
+  tokenOffset: { dx: number; dy: number } = { dx: 0, dy: 0 },
+  walkMask: WalkabilityMask | null = null,
+  activeSmokes: SmokeOccluder[] = []
 ) {
   const px = offsetX + p.x * size + (p.alive ? tokenOffset.dx : 0);
   const py = offsetY + p.y * size + (p.alive ? tokenOffset.dy : 0);
@@ -246,27 +257,94 @@ function drawPlayer(
     ctx.restore();
   }
 
-  // Brighter & crisper directional aim cone + subtle centerline sightline
-  const coneLen = Math.max(26, size * 0.052);
-  const coneSpread = 0.32;
-  ctx.save();
-  ctx.fillStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.28)' : 'rgba(255, 70, 85, 0.28)';
-  ctx.beginPath();
-  ctx.moveTo(px, py);
-  ctx.arc(px, py, coneLen, p.aimRad - coneSpread, p.aimRad + coneSpread);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.58)' : 'rgba(255, 70, 85, 0.58)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(px, py);
-  ctx.lineTo(
-    px + Math.cos(p.aimRad) * (coneLen * 1.12),
-    py + Math.sin(p.aimRad) * (coneLen * 1.12)
+  // Wall- & smoke-occluded 2D Line-of-Sight (LOS) vision cone
+  const isOp = p.hasOperator || p.weapon === 'Operator';
+  const maxLosRange = isOp ? 0.34 : 0.155;
+  const halfFov = isOp ? 0.15 : 0.4;
+  const losPoly = castLosCone(
+    walkMask,
+    p.x,
+    p.y,
+    p.aimRad,
+    halfFov,
+    maxLosRange,
+    activeSmokes,
+    isOp ? 16 : 22
   );
+
+  ctx.save();
+  if (losPoly.length > 2) {
+    const gradR = maxLosRange * size;
+    const coneGrad = ctx.createRadialGradient(px, py, 2, px, py, gradR);
+    if (isOp) {
+      coneGrad.addColorStop(
+        0,
+        p.team === 'C9' ? 'rgba(56, 189, 248, 0.36)' : 'rgba(251, 191, 36, 0.34)'
+      );
+      coneGrad.addColorStop(
+        1,
+        p.team === 'C9' ? 'rgba(56, 189, 248, 0.02)' : 'rgba(251, 191, 36, 0.02)'
+      );
+    } else {
+      coneGrad.addColorStop(
+        0,
+        p.team === 'C9' ? 'rgba(0, 174, 239, 0.30)' : 'rgba(255, 70, 85, 0.28)'
+      );
+      coneGrad.addColorStop(
+        1,
+        p.team === 'C9' ? 'rgba(0, 174, 239, 0.02)' : 'rgba(255, 70, 85, 0.02)'
+      );
+    }
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    for (let i = 1; i < losPoly.length; i++) {
+      ctx.lineTo(
+        offsetX + losPoly[i].x * size + tokenOffset.dx * 0.25,
+        offsetY + losPoly[i].y * size + tokenOffset.dy * 0.25
+      );
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Center sightline ray (stops cleanly at exact wall/smoke; crisp laser for Operator)
+  const centerHit = castSingleLosRay(
+    walkMask,
+    p.x,
+    p.y,
+    p.aimRad,
+    isOp ? maxLosRange : maxLosRange * 0.85,
+    activeSmokes
+  );
+  ctx.strokeStyle = isOp
+    ? p.team === 'C9'
+      ? 'rgba(56, 189, 248, 0.85)'
+      : 'rgba(251, 191, 36, 0.88)'
+    : p.team === 'C9'
+      ? 'rgba(0, 174, 239, 0.55)'
+      : 'rgba(255, 70, 85, 0.55)';
+  ctx.lineWidth = isOp ? 1.7 : 1.05;
+  if (isOp) ctx.setLineDash([5, 3]);
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(offsetX + centerHit.x * size, offsetY + centerHit.y * size);
   ctx.stroke();
   ctx.restore();
+
+  // Audible footstep sound ring when sprinting / running (> 4.0 m/s)
+  if ((p.staminaMode === 'run' || p.staminaMode === 'knife') && (p.speedMps ?? 0) >= 4.0) {
+    const soundR = Math.max(18, size * 0.044);
+    ctx.save();
+    ctx.strokeStyle =
+      p.team === 'C9' ? 'rgba(56, 189, 248, 0.30)' : 'rgba(255, 70, 85, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.arc(px, py, soundR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   const radius = Math.max(8, size * 0.0155);
 
@@ -429,6 +507,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
 
     const [whiteboardOn, setWhiteboardOn] = useState(false);
+    const [rulerOn, setRulerOn] = useState(false);
+    const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
+    const rulerDraggingRef = useRef(false);
     const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
     const [wbColor, setWbColor] = useState('#00AEEF');
     const [shapes, setShapes] = useState<DrawShape[]>([]);
@@ -443,17 +524,24 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     } | null>(null);
     const activeShapeRef = useRef<DrawShape | null>(null);
     const mapImagesRef = useRef<Partial<Record<MapId, HTMLImageElement>>>({});
+    const walkMasksRef = useRef<Partial<Record<MapId, WalkabilityMask>>>({});
 
     useEffect(() => {
       const existing = mapImagesRef.current[mapId];
       if (existing) {
         if (existing.complete && existing.naturalWidth > 0) {
+          if (!walkMasksRef.current[mapId]) {
+            const m = buildWalkabilityMaskFromImage(existing, 256);
+            if (m) walkMasksRef.current[mapId] = m;
+          }
           setMapImageVersion((v) => v + 1);
         }
         return;
       }
       const img = new Image();
       img.onload = () => {
+        const m = buildWalkabilityMaskFromImage(img, 256);
+        if (m) walkMasksRef.current[mapId] = m;
         setMapImageVersion((v) => v + 1);
       };
       img.src = `${import.meta.env.BASE_URL}maps/${mapId}.png`;
@@ -467,8 +555,21 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const handleToggleWhiteboard = () => {
       setWhiteboardOn((prev) => {
         const next = !prev;
-        if (next && onPauseForWhiteboard) {
-          onPauseForWhiteboard();
+        if (next) {
+          setRulerOn(false);
+          if (onPauseForWhiteboard) onPauseForWhiteboard();
+        }
+        return next;
+      });
+    };
+
+    const handleToggleRuler = () => {
+      setRulerOn((prev) => {
+        const next = !prev;
+        if (next) {
+          setWhiteboardOn(false);
+        } else {
+          setRulerLine(null);
         }
         return next;
       });
@@ -799,6 +900,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const alivePlayers = players.filter((p) => p.alive);
       const labelOffsets = computeAliveLabelOffsets(alivePlayers, offsetX, offsetY, size);
       const tokenOffsets = computeAliveTokenOffsets(alivePlayers, offsetX, offsetY, size);
+      const walkMask = walkMasksRef.current[mapId] ?? null;
+      const activeSmokes: SmokeOccluder[] = activeAbilities
+        .filter((a) => a.event.type === 'smoke')
+        .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
 
       for (const p of deadPlayers) {
         drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
@@ -813,8 +918,102 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           offsetY,
           size,
           labelOffsets.get(p.id) ?? { dx: 0, dy: 0 },
-          tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 }
+          tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 },
+          walkMask,
+          activeSmokes
         );
+      }
+
+      // Permanent architectural 20m Scale Bar (bottom-left of canvas)
+      const barPx = metersToNormalizedSpan(mapId, 20) * size;
+      if (barPx > 16 && barPx < width * 0.4) {
+        const bx = 16;
+        const by = height - 16;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 4);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx + barPx, by);
+        ctx.lineTo(bx + barPx, by - 4);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.8)';
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('20m · Knife 3.0s · Rifle 3.7s', bx, by - 6);
+        ctx.restore();
+      }
+
+      // Interactive Distance & Rotate-Time Ruler overlay
+      if (rulerLine) {
+        const p1 = normalizedToCanvas(rulerLine.start.x, rulerLine.start.y, vp);
+        const p2 = normalizedToCanvas(rulerLine.end.x, rulerLine.end.y, vp);
+        const est = computeRotateEstimate(
+          mapId,
+          rulerLine.start.x,
+          rulerLine.start.y,
+          rulerLine.end.x,
+          rulerLine.end.y
+        );
+
+        ctx.save();
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (const pt of [p1, p2]) {
+          ctx.fillStyle = '#090D16';
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const line1 = `${est.fromZone} → ${est.toZone} · ${est.meters}m`;
+        const line2 =
+          lang === 'zh'
+            ? `持刀 ${est.knifeSec}s · 步枪 ${est.rifleSec}s · 静步 ${est.walkSec}s`
+            : `Knife ${est.knifeSec}s · Rifle ${est.rifleSec}s · Walk ${est.walkSec}s`;
+
+        ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+        const w1 = ctx.measureText(line1).width;
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
+        const w2 = ctx.measureText(line2).width;
+        const boxW = Math.max(w1, w2) + 18;
+        const boxH = 36;
+        const boxX = Math.max(8, Math.min(width - boxW - 8, midX - boxW / 2));
+        const boxY = Math.max(8, Math.min(height - boxH - 8, midY - boxH - 10));
+
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(line1, boxX + 9, boxY + 6);
+
+        ctx.fillStyle = '#38BDF8';
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillText(line2, boxX + 9, boxY + 20);
+        ctx.restore();
       }
 
       ctx.restore();
@@ -829,7 +1028,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, rulerLine, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();
@@ -842,6 +1041,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (rulerOn) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const pt = getNormalizedPoint(e);
+      rulerDraggingRef.current = true;
+      setRulerLine({ start: pt, end: pt });
+      return;
+    }
     if (!whiteboardOn) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getNormalizedPoint(e);
@@ -854,6 +1060,11 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (rulerOn && rulerDraggingRef.current) {
+      const pt = getNormalizedPoint(e);
+      setRulerLine((prev) => (prev ? { ...prev, end: pt } : { start: pt, end: pt }));
+      return;
+    }
     if (!whiteboardOn || !activeShapeRef.current) return;
     const pt = getNormalizedPoint(e);
     const cur = activeShapeRef.current;
@@ -870,6 +1081,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   };
 
   const handlePointerUp = () => {
+    if (rulerOn && rulerDraggingRef.current) {
+      rulerDraggingRef.current = false;
+      return;
+    }
     if (!whiteboardOn || !activeShapeRef.current) return;
     const finished = activeShapeRef.current;
     activeShapeRef.current = null;
@@ -928,6 +1143,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     duels: lang === 'zh' ? '首杀热力' : 'Duels',
     default: lang === 'zh' ? '30s 默认站位' : '30s Default',
     utility: lang === 'zh' ? '道具分布' : 'Utility',
+    ruler: lang === 'zh' ? '测距标尺' : 'Ruler',
     whiteboard: lang === 'zh' ? '战术白板' : 'Whiteboard',
     arrow: lang === 'zh' ? '箭头' : 'Arrow',
     pen: lang === 'zh' ? '画笔' : 'Pen',
@@ -1030,12 +1246,44 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
           <button
             type="button"
+            className={`stage-btn ${rulerOn ? 'active-c9' : ''}`}
+            onClick={handleToggleRuler}
+            title={
+              lang === 'zh'
+                ? '拖拽两点测算真实米数与转点耗时（持刀/步枪/静步）'
+                : 'Drag between two spots to measure meters & rotate time (Knife / Rifle / Walk)'
+            }
+          >
+            {labels.ruler}
+          </button>
+
+          <button
+            type="button"
             className={`stage-btn wb-toggle ${whiteboardOn ? 'active-c9' : ''}`}
             onClick={handleToggleWhiteboard}
           >
             {labels.whiteboard}
           </button>
         </div>
+
+        {rulerOn && !whiteboardOn && (
+          <div className="wb-inline-strip">
+            <span className="ruler-hint">
+              {lang === 'zh'
+                ? '在地图上按住拖拽两点，实时测算真实距离与转点秒数'
+                : 'Drag across the map to measure real meters & Knife/Rifle/Walk rotate times'}
+            </span>
+            {rulerLine && (
+              <button
+                type="button"
+                className="stage-btn"
+                onClick={() => setRulerLine(null)}
+              >
+                {labels.clear}
+              </button>
+            )}
+          </div>
+        )}
 
         {whiteboardOn && (
           <div className="wb-inline-strip">
@@ -1101,7 +1349,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         <canvas ref={canvasRef} className="tactical-canvas" />
         <canvas
           ref={wbCanvasRef}
-          className={`whiteboard-canvas ${whiteboardOn ? 'active' : ''}`}
+          className={`whiteboard-canvas ${whiteboardOn || rulerOn ? 'active' : ''}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -1163,6 +1411,25 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
               <span className="tooltip-weapon">{hoveredPlayer.player.weapon}</span>
               {hoveredPlayer.player.hasSpike && (
                 <span className="tooltip-spike-badge">SPIKE</span>
+              )}
+              {hoveredPlayer.player.alive && hoveredPlayer.player.speedMps !== undefined && (
+                <>
+                  <span className="tooltip-sep">·</span>
+                  <span className="mono" style={{ color: '#94a3b8' }}>
+                    {hoveredPlayer.player.speedMps.toFixed(1)}m/s{' '}
+                    {hoveredPlayer.player.staminaMode === 'walk'
+                      ? lang === 'zh'
+                        ? '静步'
+                        : 'SILENT'
+                      : hoveredPlayer.player.staminaMode === 'still'
+                        ? lang === 'zh'
+                          ? '架枪'
+                          : 'HOLD'
+                        : lang === 'zh'
+                          ? '奔跑'
+                          : 'RUN'}
+                  </span>
+                </>
               )}
             </div>
           </div>

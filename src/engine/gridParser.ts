@@ -123,6 +123,8 @@ export function interpolatePlayers(round: RoundData, timeSec: number): PlayerSam
       alive: p0.alive,
       weapon: p0.weapon,
       hasSpike: p0.hasSpike,
+      speedMps: p1.speedMps ?? p0.speedMps,
+      staminaMode: p1.staminaMode ?? p0.staminaMode,
     };
   });
 }
