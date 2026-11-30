@@ -1,20 +1,53 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
+import type { HeatPoint } from '../engine/scouting';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import type { MapId, PlayerSample, RoundData } from '../types/telemetry';
+
+export type HeatmapLayer = 'duels' | 'default' | 'utility';
+export type WhiteboardTool = 'arrow' | 'pen' | 'smoke' | 'zone';
+
+export interface PinnedSnapshot {
+  id: string;
+  dataUrl: string;
+  roundNumber: number;
+  timeSec: number;
+  mapId: MapId;
+  caption: string;
+}
+
+interface DrawShape {
+  tool: WhiteboardTool;
+  color: string;
+  points: Point2D[];
+}
 
 interface TacticalMapCanvasProps {
   mapId: MapId;
   round: RoundData;
   currentTime: number;
+  lang?: 'en' | 'zh';
+  heatmaps?: {
+    openingDuels: HeatPoint[];
+    defaultFootprint: HeatPoint[];
+    utilityCasts: HeatPoint[];
+  };
+  highlightedZone?: string | null;
+  onPauseForWhiteboard?: () => void;
+  onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
 }
 
 const TEAM_COLORS = {
   C9: '#00AEEF',
-  C9_GLOW: 'rgba(0, 174, 239, 0.32)',
   OPP: '#FF4655',
-  OPP_GLOW: 'rgba(255, 70, 85, 0.32)',
 };
+
+const WB_COLORS = [
+  { hex: '#00AEEF', label: 'C9' },
+  { hex: '#FF4655', label: 'Threat' },
+  { hex: '#10B981', label: 'Counter' },
+  { hex: '#F59E0B', label: 'Callout' },
+];
 
 function tracePolygon(
   ctx: CanvasRenderingContext2D,
@@ -32,6 +65,77 @@ function tracePolygon(
   ctx.closePath();
 }
 
+function drawHeatPoints(
+  ctx: CanvasRenderingContext2D,
+  points: HeatPoint[],
+  colorRgb: string,
+  radiusPx: number,
+  offsetX: number,
+  offsetY: number,
+  size: number
+) {
+  ctx.save();
+  for (const pt of points) {
+    const hx = offsetX + pt.x * size;
+    const hy = offsetY + pt.y * size;
+    const r = radiusPx * (0.75 + pt.weight * 0.45);
+    const grad = ctx.createRadialGradient(hx, hy, 1, hx, hy, r);
+    grad.addColorStop(0, `rgba(${colorRgb}, ${Math.min(0.45, pt.weight * 0.38)})`);
+    grad.addColorStop(0.6, `rgba(${colorRgb}, ${Math.min(0.18, pt.weight * 0.16)})`);
+    grad.addColorStop(1, `rgba(${colorRgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(hx, hy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function computeAliveLabelOffsets(
+  alivePlayers: PlayerSample[],
+  offsetX: number,
+  offsetY: number,
+  size: number
+): Map<string, { dx: number; dy: number }> {
+  const offsets = new Map<string, { dx: number; dy: number }>();
+  const coords = alivePlayers.map((p) => ({
+    id: p.id,
+    px: offsetX + p.x * size,
+    py: offsetY + p.y * size,
+  }));
+
+  for (let i = 0; i < coords.length; i++) {
+    offsets.set(coords[i].id, { dx: 0, dy: 0 });
+  }
+
+  for (let i = 0; i < coords.length; i++) {
+    for (let j = i + 1; j < coords.length; j++) {
+      const a = coords[i];
+      const b = coords[j];
+      const dist = Math.hypot(a.px - b.px, a.py - b.py);
+      if (dist < 34) {
+        const curA = offsets.get(a.id)!;
+        const curB = offsets.get(b.id)!;
+        const angle = Math.atan2(b.py - a.py, b.px - a.px);
+        const pushX = Math.cos(angle) * 10;
+        if (a.py <= b.py) {
+          curA.dy = Math.min(curA.dy, -24);
+          curA.dx -= pushX;
+          curB.dy = Math.max(curB.dy, 10);
+          curB.dx += pushX;
+        } else {
+          curB.dy = Math.min(curB.dy, -24);
+          curB.dx += pushX;
+          curA.dy = Math.max(curA.dy, 10);
+          curA.dx -= pushX;
+        }
+      }
+    }
+  }
+
+  return offsets;
+}
+
 function drawPlayer(
   ctx: CanvasRenderingContext2D,
   p: PlayerSample,
@@ -39,14 +143,14 @@ function drawPlayer(
   timeSec: number,
   offsetX: number,
   offsetY: number,
-  size: number
+  size: number,
+  labelOffset: { dx: number; dy: number }
 ) {
   const px = offsetX + p.x * size;
   const py = offsetY + p.y * size;
   const color = p.team === 'C9' ? TEAM_COLORS.C9 : TEAM_COLORS.OPP;
 
   if (!p.alive) {
-    // Eliminated X marker
     const r = Math.max(4.5, size * 0.009);
     ctx.save();
     ctx.strokeStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.55)' : 'rgba(255, 70, 85, 0.55)';
@@ -85,27 +189,30 @@ function drawPlayer(
     ctx.restore();
   }
 
-  // Directional aim cone
-  const coneLen = Math.max(22, size * 0.045);
-  const coneSpread = 0.34;
+  // Brighter & crisper directional aim cone + subtle centerline sightline
+  const coneLen = Math.max(26, size * 0.052);
+  const coneSpread = 0.32;
   ctx.save();
-  const grad = ctx.createRadialGradient(px, py, 4, px, py, coneLen);
-  grad.addColorStop(
-    0,
-    p.team === 'C9' ? 'rgba(0, 174, 239, 0.36)' : 'rgba(255, 70, 85, 0.36)'
-  );
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.28)' : 'rgba(255, 70, 85, 0.28)';
   ctx.beginPath();
   ctx.moveTo(px, py);
   ctx.arc(px, py, coneLen, p.aimRad - coneSpread, p.aimRad + coneSpread);
   ctx.closePath();
   ctx.fill();
+
+  ctx.strokeStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.58)' : 'rgba(255, 70, 85, 0.58)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(
+    px + Math.cos(p.aimRad) * (coneLen * 1.12),
+    py + Math.sin(p.aimRad) * (coneLen * 1.12)
+  );
+  ctx.stroke();
   ctx.restore();
 
   const radius = Math.max(8, size * 0.0155);
 
-  // Spike carrier outer glow
   if (p.hasSpike) {
     ctx.save();
     ctx.strokeStyle = '#F59E0B';
@@ -118,7 +225,6 @@ function drawPlayer(
     ctx.restore();
   }
 
-  // HP arc ring
   const hpRatio = Math.max(0, Math.min(1, p.hp / 100));
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
@@ -136,7 +242,6 @@ function drawPlayer(
   }
   ctx.restore();
 
-  // Main player token
   ctx.save();
   ctx.fillStyle = '#0B1120';
   ctx.beginPath();
@@ -148,18 +253,91 @@ function drawPlayer(
   ctx.arc(px, py, radius - 1.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Agent initial
   ctx.fillStyle = '#060A12';
   ctx.font = `700 ${Math.round(radius * 1.05)}px Inter, system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(p.agent.charAt(0).toUpperCase(), px, py + 0.5);
 
-  // Player name label
+  const lx = px + labelOffset.dx;
+  const ly = py + radius + 5 + labelOffset.dy;
   ctx.font = '600 10px Inter, system-ui, sans-serif';
+  const textWidth = ctx.measureText(p.name).width;
+  ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+  ctx.fillRect(lx - textWidth / 2 - 3, ly - 1, textWidth + 6, 12);
   ctx.fillStyle = '#E2E8F0';
   ctx.textBaseline = 'top';
-  ctx.fillText(p.name, px, py + radius + 5);
+  ctx.fillText(p.name, lx, ly);
+  ctx.restore();
+}
+
+function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
+  if (shape.points.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = shape.color;
+  ctx.fillStyle = shape.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (shape.tool === 'pen') {
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(shape.points[0].x, shape.points[0].y);
+    for (let i = 1; i < shape.points.length; i++) {
+      ctx.lineTo(shape.points[i].x, shape.points[i].y);
+    }
+    ctx.stroke();
+  } else if (shape.tool === 'arrow' && shape.points.length >= 2) {
+    const start = shape.points[0];
+    const end = shape.points[shape.points.length - 1];
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const headLen = 12;
+
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(end.x, end.y);
+    ctx.lineTo(
+      end.x - headLen * Math.cos(angle - Math.PI / 6),
+      end.y - headLen * Math.sin(angle - Math.PI / 6)
+    );
+    ctx.lineTo(
+      end.x - headLen * Math.cos(angle + Math.PI / 6),
+      end.y - headLen * Math.sin(angle + Math.PI / 6)
+    );
+    ctx.closePath();
+    ctx.fill();
+  } else if (shape.tool === 'smoke') {
+    const start = shape.points[0];
+    const end = shape.points[shape.points.length - 1];
+    const r = Math.max(18, Math.hypot(end.x - start.x, end.y - start.y));
+    ctx.globalAlpha = 0.24;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (shape.tool === 'zone' && shape.points.length >= 2) {
+    const start = shape.points[0];
+    const end = shape.points[shape.points.length - 1];
+    const x = Math.min(start.x, end.x);
+    const y = Math.min(start.y, end.y);
+    const w = Math.abs(end.x - start.x);
+    const h = Math.abs(end.y - start.y);
+    ctx.globalAlpha = 0.14;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x, y, w, h);
+  }
   ctx.restore();
 }
 
@@ -167,9 +345,76 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
   mapId,
   round,
   currentTime,
+  lang = 'en',
+  heatmaps,
+  highlightedZone,
+  onPauseForWhiteboard,
+  onPinSnapshot,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [activeHeatmaps, setActiveHeatmaps] = useState<Record<HeatmapLayer, boolean>>({
+    duels: false,
+    default: false,
+    utility: false,
+  });
+
+  const [whiteboardOn, setWhiteboardOn] = useState(false);
+  const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
+  const [wbColor, setWbColor] = useState('#00AEEF');
+  const [shapes, setShapes] = useState<DrawShape[]>([]);
+  const [pinFeedback, setPinFeedback] = useState(false);
+  const activeShapeRef = useRef<DrawShape | null>(null);
+
+  const toggleHeatmap = (layer: HeatmapLayer) => {
+    setActiveHeatmaps((prev) => ({ ...prev, [layer]: !prev[layer] }));
+  };
+
+  const handleToggleWhiteboard = () => {
+    setWhiteboardOn((prev) => {
+      const next = !prev;
+      if (next && onPauseForWhiteboard) {
+        onPauseForWhiteboard();
+      }
+      return next;
+    });
+  };
+
+  const renderWhiteboard = useCallback(
+    (previewShape?: DrawShape | null) => {
+      const container = containerRef.current;
+      const wbCanvas = wbCanvasRef.current;
+      if (!container || !wbCanvas) return;
+
+      const rect = container.getBoundingClientRect();
+      const width = Math.max(320, rect.width);
+      const height = Math.max(320, rect.height);
+      const dpr = window.devicePixelRatio || 1;
+
+      if (wbCanvas.width !== Math.round(width * dpr) || wbCanvas.height !== Math.round(height * dpr)) {
+        wbCanvas.width = Math.round(width * dpr);
+        wbCanvas.height = Math.round(height * dpr);
+      }
+
+      const ctx = wbCanvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      for (const s of shapes) {
+        drawWhiteboardShape(ctx, s);
+      }
+      if (previewShape) {
+        drawWhiteboardShape(ctx, previewShape);
+      }
+      ctx.restore();
+    },
+    [shapes]
+  );
 
   useEffect(() => {
     const container = containerRef.current;
@@ -193,17 +438,14 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // 1. Background
       ctx.fillStyle = '#090D16';
       ctx.fillRect(0, 0, width, height);
 
-      // Square tactical viewport centered in container
       const padding = 18;
       const size = Math.min(width, height) - padding * 2;
       const offsetX = (width - size) / 2;
       const offsetY = (height - size) / 2;
 
-      // Subtle architectural grid
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
       ctx.lineWidth = 1;
       const gridStep = size / 12;
@@ -223,7 +465,6 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
 
       const blueprint = MAP_BLUEPRINTS[mapId];
 
-      // 2. Map Floors & Site Regions
       for (const poly of blueprint.floors) {
         tracePolygon(ctx, poly.points, offsetX, offsetY, size);
         ctx.fillStyle = poly.kind === 'site' ? '#172236' : '#121A2A';
@@ -233,20 +474,18 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.stroke();
       }
 
-      // 3. Bomb Site Plant Zones
       for (const site of blueprint.sites) {
         ctx.save();
         tracePolygon(ctx, site.points, offsetX, offsetY, size);
-        ctx.fillStyle = 'rgba(0, 174, 239, 0.05)';
+        ctx.fillStyle = 'rgba(0, 174, 239, 0.06)';
         ctx.fill();
         ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Site watermark
         ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
         ctx.font = `800 ${Math.round(size * 0.055)}px Inter, system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -258,7 +497,6 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.restore();
       }
 
-      // 4. Solid Cover Obstacles
       for (const obs of blueprint.obstacles) {
         tracePolygon(ctx, obs.points, offsetX, offsetY, size);
         ctx.fillStyle = '#090D16';
@@ -268,27 +506,59 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.stroke();
       }
 
-      // 5. Subtle Callout Labels
+      const normHighlight = highlightedZone?.toUpperCase().replace(/-/g, ' ');
       for (const label of blueprint.callouts) {
         ctx.save();
-        ctx.fillStyle =
-          label.emphasis === 'site'
-            ? 'rgba(226, 232, 240, 0.58)'
+        const lx = offsetX + label.x * size;
+        const ly = offsetY + label.y * size;
+        const isHighlighted =
+          normHighlight &&
+          (label.text === normHighlight ||
+            label.text.includes(normHighlight) ||
+            normHighlight.includes(label.text));
+
+        if (isHighlighted) {
+          ctx.strokeStyle = '#F59E0B';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(lx, ly, Math.max(22, size * 0.048), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = isHighlighted
+          ? '#FBBF24'
+          : label.emphasis === 'site'
+            ? 'rgba(226, 232, 240, 0.72)'
             : label.emphasis === 'major'
-              ? 'rgba(148, 163, 184, 0.45)'
-              : 'rgba(100, 116, 139, 0.42)';
+              ? 'rgba(148, 163, 184, 0.62)'
+              : 'rgba(148, 163, 184, 0.48)';
         ctx.font =
           label.emphasis === 'site'
             ? '700 10px Inter, system-ui, sans-serif'
             : '600 9px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label.text, offsetX + label.x * size, offsetY + label.y * size);
+        ctx.fillText(label.text, lx, ly);
         ctx.restore();
       }
 
-      // 6. Active Abilities
+      if (heatmaps) {
+        if (activeHeatmaps.default) {
+          drawHeatPoints(ctx, heatmaps.defaultFootprint, '16, 185, 129', 22, offsetX, offsetY, size);
+        }
+        if (activeHeatmaps.utility) {
+          drawHeatPoints(ctx, heatmaps.utilityCasts, '168, 85, 247', 26, offsetX, offsetY, size);
+        }
+        if (activeHeatmaps.duels) {
+          drawHeatPoints(ctx, heatmaps.openingDuels, '255, 70, 85', 28, offsetX, offsetY, size);
+        }
+      }
+
       const activeAbilities = getActiveAbilities(round, currentTime);
+      const smokeCenters: { x: number; y: number; dy: number }[] = [];
+
       for (const { event: ab, remaining, progress } of activeAbilities) {
         const ax = offsetX + ab.x * size;
         const ay = offsetY + ab.y * size;
@@ -317,11 +587,19 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
           );
           ctx.stroke();
 
+          let badgeOffsetY = 0;
+          for (const prev of smokeCenters) {
+            if (Math.hypot(prev.x - ax, prev.y - ay) < 34) {
+              badgeOffsetY = prev.dy <= 0 ? 11 : -11;
+            }
+          }
+          smokeCenters.push({ x: ax, y: ay, dy: badgeOffsetY });
+
           ctx.fillStyle = '#E2E8F0';
           ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(`${remaining.toFixed(1)}s`, ax, ay);
+          ctx.fillText(`${remaining.toFixed(1)}s`, ax, ay + badgeOffsetY);
         } else if (ab.type === 'flash') {
           const pulse = 1 + progress * 0.65;
           const alpha = Math.max(0, 1 - progress);
@@ -367,7 +645,6 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.restore();
       }
 
-      // 7. Planted Spike Indicator
       const planted = round.spikeEvents.find((s) => s.type === 'planted' && s.t <= currentTime);
       const defused = round.spikeEvents.find((s) => s.type === 'defused' && s.t <= currentTime);
       if (planted) {
@@ -391,7 +668,6 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.restore();
       }
 
-      // 8. Recent Kill Vectors (fade over 4s)
       for (const kill of round.kills) {
         const dt = currentTime - kill.t;
         if (dt < 0 || dt > 4.0) continue;
@@ -424,36 +700,253 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
         ctx.restore();
       }
 
-      // 9. Interpolated Players (draw dead first, then alive on top)
       const players = interpolatePlayers(round, currentTime);
       const deadPlayers = players.filter((p) => !p.alive);
       const alivePlayers = players.filter((p) => p.alive);
+      const labelOffsets = computeAliveLabelOffsets(alivePlayers, offsetX, offsetY, size);
 
       for (const p of deadPlayers) {
-        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size);
+        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
       }
       for (const p of alivePlayers) {
-        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size);
+        drawPlayer(
+          ctx,
+          p,
+          round,
+          currentTime,
+          offsetX,
+          offsetY,
+          size,
+          labelOffsets.get(p.id) ?? { dx: 0, dy: 0 }
+        );
       }
 
       ctx.restore();
     };
 
     renderFrame();
+    renderWhiteboard();
 
-    const observer = new ResizeObserver(() => renderFrame());
+    const observer = new ResizeObserver(() => {
+      renderFrame();
+      renderWhiteboard();
+    });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, round, currentTime]);
+  }, [mapId, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, renderWhiteboard]);
+
+  useEffect(() => {
+    renderWhiteboard();
+  }, [shapes, renderWhiteboard]);
+
+  const getLocalPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point2D => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!whiteboardOn) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pt = getLocalPoint(e);
+    activeShapeRef.current = {
+      tool: wbTool,
+      color: wbColor,
+      points: [pt],
+    };
+    renderWhiteboard(activeShapeRef.current);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!whiteboardOn || !activeShapeRef.current) return;
+    const pt = getLocalPoint(e);
+    const cur = activeShapeRef.current;
+
+    if (cur.tool === 'pen') {
+      const last = cur.points[cur.points.length - 1];
+      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) {
+        cur.points.push(pt);
+      }
+    } else {
+      cur.points = [cur.points[0], pt];
+    }
+    renderWhiteboard(cur);
+  };
+
+  const handlePointerUp = () => {
+    if (!whiteboardOn || !activeShapeRef.current) return;
+    const finished = activeShapeRef.current;
+    activeShapeRef.current = null;
+    if (finished.points.length >= 1) {
+      setShapes((prev) => [...prev, finished]);
+    }
+  };
+
+  const handleUndo = () => setShapes((prev) => prev.slice(0, -1));
+  const handleClear = () => setShapes([]);
+
+  const handlePinToBrief = () => {
+    const base = canvasRef.current;
+    const overlay = wbCanvasRef.current;
+    if (!base || !overlay || !onPinSnapshot) return;
+
+    const merged = document.createElement('canvas');
+    merged.width = base.width;
+    merged.height = base.height;
+    const mctx = merged.getContext('2d');
+    if (!mctx) return;
+
+    mctx.drawImage(base, 0, 0);
+    mctx.drawImage(overlay, 0, 0);
+    const dataUrl = merged.toDataURL('image/png');
+
+    onPinSnapshot({
+      id: `snap-${Date.now()}`,
+      dataUrl,
+      roundNumber: round.roundNumber,
+      timeSec: currentTime,
+      mapId,
+      caption: `R${round.roundNumber} · ${currentTime.toFixed(1)}s`,
+    });
+
+    setPinFeedback(true);
+    setTimeout(() => setPinFeedback(false), 1600);
+  };
+
+  const labels = {
+    duels: lang === 'zh' ? '首杀热力' : 'Duels',
+    default: lang === 'zh' ? '30s 默认站位' : '30s Default',
+    utility: lang === 'zh' ? '道具分布' : 'Utility',
+    whiteboard: lang === 'zh' ? '战术白板' : 'Whiteboard',
+    arrow: lang === 'zh' ? '箭头' : 'Arrow',
+    pen: lang === 'zh' ? '画笔' : 'Pen',
+    smoke: lang === 'zh' ? '烟雾' : 'Smoke',
+    zone: lang === 'zh' ? '区域' : 'Zone',
+    undo: lang === 'zh' ? '撤销' : 'Undo',
+    clear: lang === 'zh' ? '清空' : 'Clear',
+    pin: pinFeedback
+      ? lang === 'zh'
+        ? '已钉选 ✓'
+        : 'Pinned ✓'
+      : lang === 'zh'
+        ? '钉选到简报'
+        : 'Pin to Brief',
+  };
 
   return (
     <div ref={containerRef} className="tactical-canvas-wrap">
       <canvas ref={canvasRef} className="tactical-canvas" />
+      <canvas
+        ref={wbCanvasRef}
+        className={`whiteboard-canvas ${whiteboardOn ? 'active' : ''}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      />
+
       <div className="canvas-overlay-badge">
         <span className="badge-dot" />
-        <span>R{round.roundNumber} · C9 {round.c9Side}</span>
+        <span>
+          R{round.roundNumber} · C9 {round.c9Side}
+        </span>
         <span className="badge-sep">|</span>
-        <span className="mono">{round.c9ScoreAfter} – {round.oppScoreAfter}</span>
+        <span className="mono">
+          {round.c9ScoreAfter} – {round.oppScoreAfter}
+        </span>
+      </div>
+
+      {/* Floating Map Stage Toolbar */}
+      <div className="map-stage-toolbar">
+        <div className="toolbar-group">
+          <button
+            type="button"
+            className={`stage-btn ${activeHeatmaps.duels ? 'active-coral' : ''}`}
+            onClick={() => toggleHeatmap('duels')}
+          >
+            {labels.duels}
+          </button>
+          <button
+            type="button"
+            className={`stage-btn ${activeHeatmaps.default ? 'active-emerald' : ''}`}
+            onClick={() => toggleHeatmap('default')}
+          >
+            {labels.default}
+          </button>
+          <button
+            type="button"
+            className={`stage-btn ${activeHeatmaps.utility ? 'active-purple' : ''}`}
+            onClick={() => toggleHeatmap('utility')}
+          >
+            {labels.utility}
+          </button>
+        </div>
+
+        <div className="toolbar-divider" />
+
+        <button
+          type="button"
+          className={`stage-btn wb-toggle ${whiteboardOn ? 'active-c9' : ''}`}
+          onClick={handleToggleWhiteboard}
+        >
+          {labels.whiteboard}
+        </button>
+
+        {whiteboardOn && (
+          <>
+            <div className="toolbar-divider" />
+            <div className="toolbar-group">
+              {(['arrow', 'pen', 'smoke', 'zone'] as WhiteboardTool[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`stage-btn ${wbTool === t ? 'active-c9' : ''}`}
+                  onClick={() => setWbTool(t)}
+                >
+                  {labels[t]}
+                </button>
+              ))}
+            </div>
+
+            <div className="toolbar-divider" />
+            <div className="wb-color-group">
+              {WB_COLORS.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  title={c.label}
+                  className={`wb-color-dot ${wbColor === c.hex ? 'selected' : ''}`}
+                  style={{ backgroundColor: c.hex }}
+                  onClick={() => setWbColor(c.hex)}
+                />
+              ))}
+            </div>
+
+            <div className="toolbar-divider" />
+            <div className="toolbar-group">
+              <button
+                type="button"
+                className="stage-btn"
+                onClick={handleUndo}
+                disabled={shapes.length === 0}
+              >
+                {labels.undo}
+              </button>
+              <button
+                type="button"
+                className="stage-btn"
+                onClick={handleClear}
+                disabled={shapes.length === 0}
+              >
+                {labels.clear}
+              </button>
+              <button type="button" className="stage-btn pin-btn" onClick={handlePinToBrief}>
+                {labels.pin}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

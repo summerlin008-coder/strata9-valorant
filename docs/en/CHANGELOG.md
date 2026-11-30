@@ -15,3 +15,14 @@
   2. Prevent label collisions when players cluster or smokes overlap; raise map callout & aim-cone contrast; label remaining structural blocks.
   3. Fix half-clipped top row when Killfeed auto-scrolls.
 - **Next iteration (`v0.3`) focus:** Resolve all 4 audit findings and deliver Strata9's flagship wedge — **Same-Frame Coach Whiteboard (arrows, smoke rings, threat zones, composite PNG snapshots), Top 3 If/Then Scouting Engine (with 1-click Jump to Proof), Spatial Heatmaps, and Match-Day Brief**.
+
+## v0.3 — Same-Frame Coach Whiteboard, Top-3 If/Then Engine, Heatmaps & Bilingual UI (Audited & Archived)
+- Resolved all 4 visual issues from `v0.2` (dark slim scrollbars, full structural map labels, higher-contrast aim cones, anti-collision player/smoke labels, Killfeed scroll padding).
+- Shipped flagship features (`13/13` Vitest PASS, `0` build errors):
+  - Deterministic **Top-3 If/Then Scouting Engine** (`src/engine/scouting.ts`) with 1-click **Jump to Proof** (seeks round & timestamp with golden proof-zone ring);
+  - **Same-Frame Coach Whiteboard** (Arrow, Pen, Smoke, Zone, 4 colors, Undo/Clear, composite dual-canvas **Pin to Brief** PNG);
+  - Spatial Heatmaps (`Duels`, `30s Default`, `Utility`), 4-tab right rail (`Scout | Live | Analytics | Brief`), and top-bar `EN / 中文` toggle.
+- **Self-audit findings carried into `v0.4`:**
+  1. Fix ~23% horizontal X-axis offset on Whiteboard pointer-to-map coordinate mapping so strokes land pixel-exact under the cursor.
+  2. Dock the Map & Whiteboard controls into a clean single-row bar above the canvas so it never wraps over `DEF SPAWN`.
+- **Next iteration (`v0.4`) focus:** Pixel-exact Whiteboard pointer calibration, single-row docked toolbar, optional 1-click **Auto Tour** guided demo walkthrough, MIT License, and GitHub Pages workflow.

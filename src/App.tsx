@@ -1,9 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { TacticalMapCanvas } from './components/TacticalMapCanvas';
+import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { BriefPanel } from './components/BriefPanel';
+import { ScoutingPanel } from './components/ScoutingPanel';
+import {
+  type PinnedSnapshot,
+  TacticalMapCanvas,
+} from './components/TacticalMapCanvas';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { interpolatePlayers, parseGridInput } from './engine/gridParser';
 import { BUILTIN_SERIES } from './engine/sampleData';
+import { analyzeMatchScouting } from './engine/scouting';
 import type { MapId, MatchSeries } from './types/telemetry';
+
+type RightTab = 'scout' | 'live' | 'analytics' | 'brief';
+type Lang = 'en' | 'zh';
 
 interface TimelineEventItem {
   id: string;
@@ -22,6 +32,7 @@ function formatSec(sec: number): string {
 }
 
 export function App() {
+  const [lang, setLang] = useState<Lang>('en');
   const [selectedMap, setSelectedMap] = useState<MapId>('ascent');
   const [importedSeries, setImportedSeries] = useState<MatchSeries | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -34,9 +45,19 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
 
+  const [activeTab, setActiveTab] = useState<RightTab>('scout');
+  const [highlightedZone, setHighlightedZone] = useState<string | null>(null);
+  const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeEventRef = useRef<HTMLButtonElement | null>(null);
 
   const currentRound = rounds[selectedRoundIndex] ?? rounds[0];
+
+  const scoutingReport = useMemo(
+    () => analyzeMatchScouting(activeSeries),
+    [activeSeries]
+  );
 
   // 60fps requestAnimationFrame playback loop
   useEffect(() => {
@@ -83,12 +104,14 @@ export function App() {
     setSelectedMap(mapId);
     setSelectedRoundIndex(0);
     setCurrentTime(0);
+    setHighlightedZone(null);
     setIsPlaying(true);
   };
 
   const handleSelectRound = (idx: number) => {
     setSelectedRoundIndex(idx);
     setCurrentTime(0);
+    setHighlightedZone(null);
     setIsPlaying(true);
   };
 
@@ -105,6 +128,24 @@ export function App() {
     setIsPlaying((p) => !p);
   };
 
+  const handleJumpToProof = (roundNumber: number, timeSec: number, zone: string) => {
+    const idx = rounds.findIndex((r) => r.roundNumber === roundNumber);
+    if (idx >= 0) {
+      setSelectedRoundIndex(idx);
+    }
+    setCurrentTime(timeSec);
+    setIsPlaying(false);
+    setHighlightedZone(zone);
+  };
+
+  const handlePinSnapshot = (snapshot: PinnedSnapshot) => {
+    setPinnedSnapshots((prev) => [snapshot, ...prev]);
+  };
+
+  const handleRemoveSnapshot = (id: string) => {
+    setPinnedSnapshots((prev) => prev.filter((s) => s.id !== id));
+  };
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -119,6 +160,7 @@ export function App() {
       setSelectedMap(result.series.map);
       setSelectedRoundIndex(0);
       setCurrentTime(0);
+      setHighlightedZone(null);
       setIsPlaying(true);
       setImportStatus(
         `Loaded ${result.series.rounds.length}R · ${result.parsedLines} events` +
@@ -195,6 +237,20 @@ export function App() {
     return items.sort((a, b) => a.t - b.t);
   }, [currentRound]);
 
+  const latestPastEventId = useMemo(() => {
+    let lastId: string | null = null;
+    for (const ev of eventLog) {
+      if (ev.t <= currentTime) lastId = ev.id;
+    }
+    return lastId;
+  }, [eventLog, currentTime]);
+
+  useEffect(() => {
+    if (activeTab === 'live' && activeEventRef.current) {
+      activeEventRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [latestPastEventId, activeTab]);
+
   if (!currentRound) {
     return (
       <div className="app-shell empty-state">
@@ -202,6 +258,13 @@ export function App() {
       </div>
     );
   }
+
+  const tabLabels: Record<RightTab, string> = {
+    scout: lang === 'zh' ? '侦察' : 'Scout',
+    live: lang === 'zh' ? '实时' : 'Live',
+    analytics: lang === 'zh' ? '数据' : 'Analytics',
+    brief: lang === 'zh' ? '简报' : 'Brief',
+  };
 
   return (
     <div className="app-shell">
@@ -212,7 +275,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v0.2</span>
+              <span className="version-pill">v0.3</span>
               <span className="series-sep">·</span>
               <span className="series-title">{activeSeries.title}</span>
             </div>
@@ -224,6 +287,17 @@ export function App() {
 
         <div className="top-controls">
           {importStatus && <span className="import-badge">{importStatus}</span>}
+
+          <button
+            type="button"
+            className="lang-toggle-btn"
+            onClick={() => setLang((l) => (l === 'en' ? 'zh' : 'en'))}
+            title="Switch EN / 中文"
+          >
+            <span className={lang === 'en' ? 'lang-active' : ''}>EN</span>
+            <span className="lang-sep">/</span>
+            <span className={lang === 'zh' ? 'lang-active' : ''}>中文</span>
+          </button>
 
           <div className="map-switcher" role="tablist" aria-label="Map selector">
             <button
@@ -254,7 +328,7 @@ export function App() {
             className="import-btn"
             onClick={() => fileInputRef.current?.click()}
           >
-            Import GRID JSONL
+            {lang === 'zh' ? '导入 GRID 数据' : 'Import GRID JSONL'}
           </button>
         </div>
       </header>
@@ -291,6 +365,11 @@ export function App() {
             mapId={activeSeries.map}
             round={currentRound}
             currentTime={currentTime}
+            lang={lang}
+            heatmaps={scoutingReport.heatmaps}
+            highlightedZone={highlightedZone}
+            onPauseForWhiteboard={() => setIsPlaying(false)}
+            onPinSnapshot={handlePinSnapshot}
           />
 
           <TimelineScrubber
@@ -306,78 +385,139 @@ export function App() {
           />
         </section>
 
-        {/* Right Rail: Live Roster & Clickable Killfeed / Event Log */}
+        {/* Right Rail: Clean 4-Tab Coach Workbench */}
         <aside className="hud-rail">
-          <div className="hud-card">
-            <div className="hud-card-header">
-              <span>LIVE ROSTER</span>
-              <span className="mono muted-text">{formatSec(currentTime)}</span>
-            </div>
-
-            <div className="roster-split">
-              <div className="roster-team">
-                {c9Players.map((p) => (
-                  <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
-                    <div className="roster-agent c9">{p.agent.slice(0, 3).toUpperCase()}</div>
-                    <div className="roster-info">
-                      <div className="roster-name">
-                        {p.name}
-                        {p.hasSpike && <span className="spike-tag">SPIKE</span>}
-                      </div>
-                      <div className="roster-weapon">{p.alive ? p.weapon : 'ELIMINATED'}</div>
-                    </div>
-                    <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="roster-divider" />
-
-              <div className="roster-team">
-                {oppPlayers.map((p) => (
-                  <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
-                    <div className="roster-agent opp">{p.agent.slice(0, 3).toUpperCase()}</div>
-                    <div className="roster-info">
-                      <div className="roster-name">
-                        {p.name}
-                        {p.hasSpike && <span className="spike-tag">SPIKE</span>}
-                      </div>
-                      <div className="roster-weapon">{p.alive ? p.weapon : 'ELIMINATED'}</div>
-                    </div>
-                    <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+          <div className="rail-tabs" role="tablist">
+            {(['scout', 'live', 'analytics', 'brief'] as RightTab[]).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab}
+                className={`rail-tab-btn ${activeTab === tab ? 'active' : ''}`}
+                onClick={() => setActiveTab(tab)}
+              >
+                {tabLabels[tab]}
+                {tab === 'brief' && pinnedSnapshots.length > 0 && (
+                  <span className="tab-count-pill">{pinnedSnapshots.length}</span>
+                )}
+              </button>
+            ))}
           </div>
 
-          <div className="hud-card event-log-card">
-            <div className="hud-card-header">
-              <span>KILLFEED &amp; UTILITY LOG</span>
-              <span className="muted-text">Click to seek</span>
-            </div>
+          {activeTab === 'scout' && (
+            <ScoutingPanel
+              rules={scoutingReport.rules}
+              lang={lang}
+              onJumpToProof={handleJumpToProof}
+            />
+          )}
 
-            <div className="event-log-list">
-              {eventLog.map((ev) => {
-                const isPast = ev.t <= currentTime;
-                return (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    className={`event-row ${isPast ? 'past' : 'upcoming'} team-${ev.team.toLowerCase()}`}
-                    onClick={() => handleSeek(ev.t)}
-                  >
-                    <span className="event-time mono">{formatSec(ev.t)}</span>
-                    <span className={`event-badge kind-${ev.kind}`}>{ev.badge}</span>
-                    <div className="event-body">
-                      <div className="event-title">{ev.title}</div>
-                      <div className="event-detail">{ev.detail}</div>
-                    </div>
-                  </button>
-                );
-              })}
+          {activeTab === 'live' && (
+            <div className="live-tab-stack">
+              <div className="hud-card">
+                <div className="hud-card-header">
+                  <span>{lang === 'zh' ? '实时选手状态' : 'LIVE ROSTER'}</span>
+                  <span className="mono muted-text">{formatSec(currentTime)}</span>
+                </div>
+
+                <div className="roster-split">
+                  <div className="roster-team">
+                    {c9Players.map((p) => (
+                      <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
+                        <div className="roster-agent c9">{p.agent.slice(0, 3).toUpperCase()}</div>
+                        <div className="roster-info">
+                          <div className="roster-name">
+                            {p.name}
+                            {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                          </div>
+                          <div className="roster-weapon">
+                            {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
+                          </div>
+                        </div>
+                        <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="roster-divider" />
+
+                  <div className="roster-team">
+                    {oppPlayers.map((p) => (
+                      <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
+                        <div className="roster-agent opp">{p.agent.slice(0, 3).toUpperCase()}</div>
+                        <div className="roster-info">
+                          <div className="roster-name">
+                            {p.name}
+                            {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                          </div>
+                          <div className="roster-weapon">
+                            {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
+                          </div>
+                        </div>
+                        <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="hud-card event-log-card">
+                <div className="hud-card-header">
+                  <span>{lang === 'zh' ? '击杀与道具时间轴' : 'KILLFEED & UTILITY LOG'}</span>
+                  <span className="muted-text">
+                    {lang === 'zh' ? '点击跳转' : 'Click to seek'}
+                  </span>
+                </div>
+
+                <div className="event-log-list">
+                  {eventLog.map((ev) => {
+                    const isPast = ev.t <= currentTime;
+                    const isCurrent = ev.id === latestPastEventId;
+                    return (
+                      <button
+                        key={ev.id}
+                        ref={isCurrent ? activeEventRef : undefined}
+                        type="button"
+                        className={`event-row ${isPast ? 'past' : 'upcoming'} ${isCurrent ? 'current-ev' : ''} team-${ev.team.toLowerCase()}`}
+                        onClick={() => handleSeek(ev.t)}
+                      >
+                        <span className="event-time mono">{formatSec(ev.t)}</span>
+                        <span className={`event-badge kind-${ev.kind}`}>{ev.badge}</span>
+                        <div className="event-body">
+                          <div className="event-title">{ev.title}</div>
+                          <div className="event-detail">{ev.detail}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
+
+          {activeTab === 'analytics' && (
+            <AnalyticsPanel
+              siteSplits={scoutingReport.siteSplits}
+              economySplits={scoutingReport.economySplits}
+              utilityHistogram={scoutingReport.utilityHistogram}
+              c9Name={activeSeries.c9TeamName}
+              oppName={activeSeries.oppTeamName}
+              lang={lang}
+            />
+          )}
+
+          {activeTab === 'brief' && (
+            <BriefPanel
+              seriesTitle={activeSeries.title}
+              mapName={activeSeries.map}
+              rules={scoutingReport.rules}
+              siteSplits={scoutingReport.siteSplits}
+              snapshots={pinnedSnapshots}
+              onRemoveSnapshot={handleRemoveSnapshot}
+              lang={lang}
+            />
+          )}
         </aside>
       </main>
     </div>
