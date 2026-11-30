@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { BriefPanel } from './components/BriefPanel';
+import { MatchLibraryModal } from './components/MatchLibraryModal';
 import { ScoutingPanel } from './components/ScoutingPanel';
 import {
   type DrawShape,
@@ -10,9 +11,10 @@ import {
 } from './components/TacticalMapCanvas';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { interpolatePlayers, parseGridInput } from './engine/gridParser';
+import { parseRealGridSeries } from './engine/realGridParser';
 import { BUILTIN_SERIES } from './engine/sampleData';
 import { analyzeMatchScouting } from './engine/scouting';
-import type { MapId, MatchSeries } from './types/telemetry';
+import type { GridCatalogItem, GridCatalogResponse, MatchSeries } from './types/telemetry';
 
 type RightTab = 'scout' | 'live' | 'analytics' | 'brief';
 type Lang = 'en' | 'zh';
@@ -58,9 +60,16 @@ function formatSec(sec: number): string {
 
 export function App() {
   const [lang, setLang] = useState<Lang>('en');
-  const [selectedMap, setSelectedMap] = useState<MapId>('ascent');
+  const [selectedMap, setSelectedMap] = useState<'ascent' | 'haven'>('ascent');
   const [importedSeries, setImportedSeries] = useState<MatchSeries | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [catalog, setCatalog] = useState<GridCatalogResponse>({
+    available: false,
+    totalCatalogSeries: 0,
+    localMatches: [],
+  });
+  const [loadingMatchKey, setLoadingMatchKey] = useState<string | null>(null);
 
   const activeSeries: MatchSeries = importedSeries ?? BUILTIN_SERIES[selectedMap];
   const rounds = activeSeries.rounds;
@@ -227,7 +236,56 @@ export function App() {
     tourTimersRef.current = [t2, t3, t4, t5, tEnd];
   };
 
-  const handleMapSwitch = (mapId: MapId) => {
+  const loadLocalGridMatch = useCallback(async (item: GridCatalogItem) => {
+    const key = `${item.seriesId}:${item.gameNumber}`;
+    setLoadingMatchKey(key);
+    try {
+      const res = await fetch(
+        `/api/grid/match?seriesId=${encodeURIComponent(item.seriesId)}&gameNumber=${item.gameNumber}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const series = (await res.json()) as MatchSeries;
+      if (series.rounds.length > 0) {
+        setImportedSeries(series);
+        setSelectedRoundIndex(0);
+        setCurrentTime(0);
+        setHighlightedZone(null);
+        setActiveRuleId(null);
+        setIsPlaying(true);
+        setImportStatus(
+          `GRID #${item.seriesId} · ${series.rounds.length}R · ${series.sampleRateHz ?? 1}Hz`
+        );
+        setLibraryOpen(false);
+      }
+    } catch {
+      setImportStatus('Failed to stream local GRID series');
+    } finally {
+      setLoadingMatchKey(null);
+    }
+  }, []);
+
+  // Auto-discover sibling stl-hackathon-2026-grid-starter catalog when running locally
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/grid/catalog')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: GridCatalogResponse | null) => {
+        if (cancelled || !data) return;
+        setCatalog(data);
+        if (data.available && data.localMatches.length > 0) {
+          // Auto-load flagship real Cloud9 match (Sentinels vs Cloud9 Ascent)
+          loadLocalGridMatch(data.localMatches[0]);
+        }
+      })
+      .catch(() => {
+        // Static hosting (GitHub Pages): fallback cleanly to built-in + browser .zst upload
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadLocalGridMatch]);
+
+  const handleMapSwitch = (mapId: 'ascent' | 'haven') => {
     stopTour();
     setImportedSeries(null);
     setImportStatus(null);
@@ -283,31 +341,66 @@ export function App() {
     setPinnedSnapshots((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleUploadGridFiles = async (
+    feedFile: File,
+    supplementFile: File | null,
+    gameNumber: number
+  ) => {
     try {
-      const text = await file.text();
-      const result = parseGridInput(text);
-      if (result.series.rounds.length === 0) {
-        setImportStatus(`No rounds found (${result.skippedLines} skipped)`);
+      setImportStatus(lang === 'zh' ? '正在解码 GRID 遥测…' : 'Decoding GRID telemetry…');
+      const feedBytes = new Uint8Array(await feedFile.arrayBuffer());
+      const supBytes = supplementFile
+        ? new Uint8Array(await supplementFile.arrayBuffer())
+        : null;
+
+      let loaded: MatchSeries | null = null;
+      const isZst = feedFile.name.toLowerCase().endsWith('.zst');
+      if (isZst) {
+        loaded = parseRealGridSeries(feedBytes, {
+          gameNumber,
+          supplementInput: supBytes,
+          tournament: 'Uploaded Official GRID Series',
+        });
+      } else {
+        const text = new TextDecoder('utf-8').decode(feedBytes);
+        // Detect official GRID envelope JSONL vs compact Strata9 JSONL
+        if (text.includes('"seriesState"') || text.includes('"events"')) {
+          loaded = parseRealGridSeries(text, {
+            gameNumber,
+            supplementInput: supBytes,
+            tournament: 'Uploaded Official GRID Series',
+          });
+        } else {
+          const fallback = parseGridInput(text);
+          if (fallback.series.rounds.length > 0) loaded = fallback.series;
+        }
+      }
+
+      if (!loaded || loaded.rounds.length === 0) {
+        setImportStatus(lang === 'zh' ? '未解析出有效回合' : 'No valid rounds found in file');
         return;
       }
-      setImportedSeries(result.series);
-      setSelectedMap(result.series.map);
+
+      setImportedSeries(loaded);
       setSelectedRoundIndex(0);
       setCurrentTime(0);
       setHighlightedZone(null);
+      setActiveRuleId(null);
       setIsPlaying(true);
       setImportStatus(
-        `Loaded ${result.series.rounds.length}R · ${result.parsedLines} events` +
-          (result.skippedLines > 0 ? ` (${result.skippedLines} skipped)` : '')
+        `GRID · ${loaded.map.toUpperCase()} · ${loaded.rounds.length}R${loaded.hasAbilitySupplement ? ' · +3D SUP' : ''}`
       );
+      setLibraryOpen(false);
     } catch {
-      setImportStatus('Failed to read file');
-    } finally {
-      e.target.value = '';
+      setImportStatus(lang === 'zh' ? '文件解码失败' : 'Failed to decode GRID file');
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await handleUploadGridFiles(file, null, 1);
+    e.target.value = '';
   };
 
   const livePlayers = useMemo(() => {
@@ -412,12 +505,19 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.4</span>
+              <span className="version-pill">v1.5</span>
+              {activeSeries.dataSource === 'grid-real' && (
+                <span className="real-grid-pill">
+                  REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
+                </span>
+              )}
               <span className="series-sep">·</span>
               <span className="series-title">{activeSeries.title}</span>
             </div>
             <div className="series-meta">
-              {activeSeries.tournament} · {activeSeries.date}
+              {activeSeries.tournament}
+              {activeSeries.stage ? ` (${activeSeries.stage})` : ''} · {activeSeries.date}
+              {activeSeries.hasAbilitySupplement ? ' · 3D Ability Supplement' : ''}
             </div>
           </div>
         </div>
@@ -470,16 +570,18 @@ export function App() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".jsonl,.json,.txt"
+            accept=".zst,.jsonl,.json,.txt"
             onChange={handleImportFile}
             style={{ display: 'none' }}
           />
           <button
             type="button"
-            className="import-btn"
-            onClick={() => fileInputRef.current?.click()}
+            className="import-btn library-trigger-btn"
+            onClick={() => setLibraryOpen(true)}
           >
-            {lang === 'zh' ? '导入 GRID 数据' : 'Import GRID JSONL'}
+            {lang === 'zh'
+              ? `真实赛库 / 导入 (${catalog.localMatches.length > 0 ? catalog.localMatches.length : '.zst'})`
+              : `Match Library (${catalog.localMatches.length > 0 ? `${catalog.localMatches.length} GRID` : '.zst'})`}
           </button>
         </div>
       </header>
@@ -680,6 +782,20 @@ export function App() {
           <span className="tour-narrator-text">{TOUR_CAPTIONS[tourStep][lang]}</span>
         </div>
       )}
+
+      <MatchLibraryModal
+        open={libraryOpen}
+        lang={lang}
+        catalogAvailable={catalog.available}
+        totalCatalogSeries={catalog.totalCatalogSeries}
+        localMatches={catalog.localMatches}
+        activeMatchId={activeSeries.id}
+        loadingMatchKey={loadingMatchKey}
+        onClose={() => setLibraryOpen(false)}
+        onSelectLocalGridMatch={loadLocalGridMatch}
+        onSelectBuiltinMap={handleMapSwitch}
+        onUploadGridFiles={handleUploadGridFiles}
+      />
     </div>
   );
 }

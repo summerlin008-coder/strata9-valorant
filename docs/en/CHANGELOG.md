@@ -55,3 +55,13 @@
 - Synchronized Opening Duel Aggression `IF` threshold copy strictly with its earliest qualifying proof round timestamp.
 - Repositioned `.tour-narrator-pill` cleanly above the round buttons (`bottom: 108px`) and prevented duplicate Brief snapshots on repeat Auto Tour runs.
 - Verified **21/21 Vitest PASS**, **0 build errors**, tagged `v1.4`, and deployed to GitHub Pages.
+
+
+## v1.5 — Official GRID `.jsonl.zst` Streaming Engine, 3D Ability Supplements & 12-Map Match Library (Audited & Archived)
+- Aligned directly with the official Devpost Category 1 rubric (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) and `cloud9esports/stl-hackathon-2026-grid-starter` contract:
+  - Built browser/Node-shared `src/engine/realGridParser.ts` powered by `fzstd` to decode official `.jsonl.zst` series feeds and `val-ability-supplements/{seriesId}.jsonl.zst` (3D position, aim vector, velocity), honoring partial `seriesState` merges, `!` rollback events, `gap_exceeded` frame fallback, and pre-round Sentinel setups.
+  - Expanded official Riot map assets & transforms to all **12 competitive maps** (`Ascent`, `Haven`, `Pearl`, `Lotus`, `Icebox`, `Corrode`, `Sunset`, `Bind`, `Split`, `Abyss`, `Fracture`, `Breeze`); verified 100.0% of real Sentinels vs Cloud9 world coordinates project onto walkable pixels.
+- Added local read-only Vite middleware (`/api/grid/catalog`, `/api/grid/match`) reading sibling `STL_DATA_DIR`, backed by strict `.gitignore` rules and `npm run verify:license` (**0 raw GRID files tracked in git**). Shipped `MatchLibraryModal` supporting 1-click loading of real VCT Americas & 5Hz Game Changers matches plus zero-backend client-side `.jsonl.zst` import.
+- Caught and fixed CSS Grid horizontal blowout on 22-round real matches (`minmax(0, 1fr)` + `min-width: 0`), lifted `.tour-narrator-pill` (`bottom: 144px`) above the legend strip, and styled custom bilingual file pickers.
+- Verified **25/25 Vitest PASS** (including real Sentinels vs Cloud9 22R & 5Hz Cloud9 GC end-to-end integration tests), **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v1.6`) focus:** True VALORANT physics & movement tiers (`Shift-Walk 3.38 m/s`, `Rifle 5.4 m/s`, `Knife 6.75 m/s` + footstep sound rings), **Wall-Occluded 2D Line-of-Sight (LOS) Raycasting** clipped against actual Riot walls and active smokes, and an interactive **Map Distance & Rotate-Time Ruler**.

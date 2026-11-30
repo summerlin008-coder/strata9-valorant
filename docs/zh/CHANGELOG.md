@@ -56,3 +56,13 @@
 - 校准规则 #2（Opening Duel Aggression）阈值文案与证据回合时间戳，彻底消除数值出入。
 - 调整 `▶ Auto Tour` 底部导览条至时间轴上方（不再遮挡 `R4–R6` 回合按钮），且重复启动导览自动替换而非堆叠重复简报快照。
 - 全量 **21/21 单测 PASS**，`tsc -b && vite build` **0 报错**，正式打标 `v1.4` 推送至 GitHub Pages。
+
+
+## v1.5 — 接入官方 GRID `.jsonl.zst` 真实比赛流、3D 技能补丁与 12 图比赛库（已实机验收存档）
+- 对照 Devpost 官方赛题（Category 1: VALORANT Tactical Scouting, Utility Placement & Operator Profiler）与官方 `cloud9esports/stl-hackathon-2026-grid-starter` 数据规范，搭建纯前端/Node 共用的 `realGridParser.ts`：
+  - 基于 `fzstd` 直接流式解码官方 `.jsonl.zst` 赛事流与 `val-ability-supplements/{seriesId}.jsonl.zst` 3D 朝向/速度补丁，严格处理部分状态合并、`!` 回滚撤销、`gap_exceeded` 质量回退与买枪期防线道具对齐；
+  - 扩展 `maps_meta.json` 至全部 **12 张官方竞技地图**（Ascent、Haven、Pearl、Lotus、Icebox、Corrode、Sunset、Bind、Split、Abyss、Fracture、Breeze），实测 Sentinels vs Cloud9 全部真实坐标 100.0% 落在 Riot 地图可行走区域内。
+- 在 Vite 开发/预览层新增本地只读桥接 `/api/grid/catalog` 与 `/api/grid/match`（直读同级 `STL_DATA_DIR`，配合 `.gitignore` 与 `npm run verify:license` 确保 **0 原始 GRID 数据入库**）；上线 **Match Library** 弹窗，支持一键切换 Sentinels vs Cloud9（Ascent 13–9）、Cloud9 vs 100 Thieves（Haven 13–9）、Cloud9 GC vs FlyQuest Red（Haven 9–13, **5Hz**）等真实职业赛，亦支持静态网页端浏览器本地直读 `.jsonl.zst`。
+- 自检抓出并立即修净 22 回合横条撑宽 CSS Grid 导致的横向溢出问题（`minmax(0, 1fr)` + `min-width: 0`）、导览条压住图例条问题（抬升至 `bottom: 144px`）及原生文件按钮中英混排问题。
+- 全量 **25/25 单测 PASS**（含 2 场真实官方 `.jsonl.zst` 端到端集成校验），`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 0 控制台报错。
+- **下一轮（v1.6）核心改动**：真实物理尺度与速度分级（静步/持枪跑/持刀跑 + 脚步声波环）、**基于地图透明掩码与烟雾的真实墙体遮挡视线锥（Wall-Occluded LOS Raycasting）**，以及可拖拽的 **真实米数与转点耗时标尺（Distance & Rotate-Time Ruler）**。

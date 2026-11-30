@@ -151,8 +151,8 @@ function computeAliveTokenOffsets(
   for (const p of alivePlayers) {
     offsets.set(p.id, { dx: 0, dy: 0 });
   }
-  const minDist = 22;
-  const maxOffset = 12;
+  const minDist = 18;
+  const maxOffset = 7;
   const clampOffset = (o: { dx: number; dy: number }) => {
     const mag = Math.hypot(o.dx, o.dy);
     if (mag > maxOffset) {
