@@ -1791,7 +1791,7 @@ body,
 
 .tour-narrator-pill {
   position: fixed;
-  bottom: 14px;
+  bottom: 108px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 40;
@@ -1816,6 +1816,11 @@ body,
   box-shadow: 0 0 8px var(--c9-blue);
   flex-shrink: 0;
   animation: tourPulse 1.2s ease-in-out infinite;
+}
+
+.scout-rule-card.active-proof {
+  border-color: rgba(251, 191, 36, 0.78);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.25), 0 0 18px rgba(251, 191, 36, 0.16);
 }
 
 .tour-narrator-text {

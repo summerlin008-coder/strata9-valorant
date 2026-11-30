@@ -4,7 +4,8 @@ import type { ScoutingRule } from '../engine/scouting';
 interface ScoutingPanelProps {
   rules: ScoutingRule[];
   lang: 'en' | 'zh';
-  onJumpToProof: (roundNumber: number, timeSec: number, zone: string) => void;
+  activeRuleId?: string | null;
+  onJumpToProof: (roundNumber: number, timeSec: number, zone: string, ruleId: string) => void;
 }
 
 const CATEGORY_LABELS: Record<ScoutingRule['category'], { en: string; zh: string }> = {
@@ -17,6 +18,7 @@ const CATEGORY_LABELS: Record<ScoutingRule['category'], { en: string; zh: string
 export const ScoutingPanel: React.FC<ScoutingPanelProps> = ({
   rules,
   lang,
+  activeRuleId,
   onJumpToProof,
 }) => {
   const [showMore, setShowMore] = useState(false);
@@ -31,7 +33,12 @@ export const ScoutingPanel: React.FC<ScoutingPanelProps> = ({
     const catLabel = CATEGORY_LABELS[rule.category][lang];
 
     return (
-      <div key={rule.id} className={`scout-rule-card ${isPrimary ? 'primary' : 'secondary'}`}>
+      <div
+        key={rule.id}
+        className={`scout-rule-card ${isPrimary ? 'primary' : 'secondary'} ${
+          activeRuleId === rule.id ? 'active-proof' : ''
+        }`}
+      >
         <div className="scout-rule-top">
           <div className="scout-rule-badges">
             {isPrimary && <span className="rank-badge">#{idx + 1}</span>}
@@ -62,7 +69,9 @@ export const ScoutingPanel: React.FC<ScoutingPanelProps> = ({
           <button
             type="button"
             className="jump-proof-btn"
-            onClick={() => onJumpToProof(rule.proofRoundNumber, rule.proofTimeSec, rule.proofZone)}
+            onClick={() =>
+              onJumpToProof(rule.proofRoundNumber, rule.proofTimeSec, rule.proofZone, rule.id)
+            }
           >
             {lang === 'zh' ? '定位证据 ↗' : 'Jump to Proof ↗'}
           </button>

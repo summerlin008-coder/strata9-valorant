@@ -278,23 +278,28 @@ function buildRules(series: MatchSeries): ScoutingRule[] {
     if (oppFbRounds.length > 0) {
       const hits = oppFbRounds.length;
       const total = fbRounds.length;
-      const proofRound = oppFbRounds[0];
+      const earlyOppFbRound = oppFbRounds.find((r) =>
+        r.kills.some((k) => k.firstBlood && k.t <= 22)
+      );
+      const proofRound = earlyOppFbRound ?? oppFbRounds[0];
       const fbKill = proofRound.kills.find((k) => k.firstBlood);
+      const proofTime = fbKill ? fbKill.t : 16;
+      const thresholdSec = Math.max(22, Math.ceil(proofTime));
       candidates.push({
         id: 'opp-first-blood-aggression',
         category: 'duel',
         title: `${oppLabel} Opening Duel Aggression`,
         titleZh: `${oppLabel} 开局首杀侵略性`,
-        ifCondition: `Opening duel occurs before 22s`,
+        ifCondition: `Opening duel occurs before ${thresholdSec}s`,
         thenCounter: `Pair flash/recon before peeking main choke to neutralize dry aim duels`,
         hits,
         total,
         confidencePct: roundPct(hits, total),
         proofRoundNumber: proofRound.roundNumber,
-        proofTimeSec: fbKill ? fbKill.t : 16,
+        proofTimeSec: proofTime,
         proofZone: 'Mid / Choke',
         summaryZh: `${oppLabel} 在 ${roundPct(hits, total)}% 的首杀回合中抢先取得人数优势。`,
-        ifZh: `开局 22s 前发生首杀对枪`,
+        ifZh: `开局 ${thresholdSec}s 前发生首杀对枪`,
         thenZh: `前压或对枪前务必配合闪光/探测道具，避免裸身对枪`,
         score: computeRuleScore(hits, total, 1.0),
       });

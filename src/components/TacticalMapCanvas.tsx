@@ -141,6 +141,57 @@ function computeAliveLabelOffsets(
   return offsets;
 }
 
+function computeAliveTokenOffsets(
+  alivePlayers: PlayerSample[],
+  offsetX: number,
+  offsetY: number,
+  size: number
+): Map<string, { dx: number; dy: number }> {
+  const offsets = new Map<string, { dx: number; dy: number }>();
+  for (const p of alivePlayers) {
+    offsets.set(p.id, { dx: 0, dy: 0 });
+  }
+  const minDist = 22;
+  const maxOffset = 12;
+  const clampOffset = (o: { dx: number; dy: number }) => {
+    const mag = Math.hypot(o.dx, o.dy);
+    if (mag > maxOffset) {
+      o.dx = (o.dx / mag) * maxOffset;
+      o.dy = (o.dy / mag) * maxOffset;
+    }
+  };
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < alivePlayers.length; i++) {
+      for (let j = i + 1; j < alivePlayers.length; j++) {
+        const a = alivePlayers[i];
+        const b = alivePlayers[j];
+        const offA = offsets.get(a.id)!;
+        const offB = offsets.get(b.id)!;
+        const ax = offsetX + a.x * size + offA.dx;
+        const ay = offsetY + a.y * size + offA.dy;
+        const bx = offsetX + b.x * size + offB.dx;
+        const by = offsetY + b.y * size + offB.dy;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDist) {
+          const push = (minDist - dist) * 0.5;
+          const nx = dist < 0.001 ? 0 : dx / dist;
+          const ny = dist < 0.001 ? 1 : dy / dist;
+          offA.dx -= nx * push;
+          offA.dy -= ny * push;
+          offB.dx += nx * push;
+          offB.dy += ny * push;
+          clampOffset(offA);
+          clampOffset(offB);
+        }
+      }
+    }
+  }
+  return offsets;
+}
+
 function drawPlayer(
   ctx: CanvasRenderingContext2D,
   p: PlayerSample,
@@ -149,10 +200,11 @@ function drawPlayer(
   offsetX: number,
   offsetY: number,
   size: number,
-  labelOffset: { dx: number; dy: number }
+  labelOffset: { dx: number; dy: number },
+  tokenOffset: { dx: number; dy: number } = { dx: 0, dy: 0 }
 ) {
-  const px = offsetX + p.x * size;
-  const py = offsetY + p.y * size;
+  const px = offsetX + p.x * size + (p.alive ? tokenOffset.dx : 0);
+  const py = offsetY + p.y * size + (p.alive ? tokenOffset.dy : 0);
   const color = p.team === 'C9' ? TEAM_COLORS.C9 : TEAM_COLORS.OPP;
 
   if (!p.alive) {
@@ -746,6 +798,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const deadPlayers = players.filter((p) => !p.alive);
       const alivePlayers = players.filter((p) => p.alive);
       const labelOffsets = computeAliveLabelOffsets(alivePlayers, offsetX, offsetY, size);
+      const tokenOffsets = computeAliveTokenOffsets(alivePlayers, offsetX, offsetY, size);
 
       for (const p of deadPlayers) {
         drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
@@ -759,7 +812,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           offsetX,
           offsetY,
           size,
-          labelOffsets.get(p.id) ?? { dx: 0, dy: 0 }
+          labelOffsets.get(p.id) ?? { dx: 0, dy: 0 },
+          tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 }
         );
       }
 

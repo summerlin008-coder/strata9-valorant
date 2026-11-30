@@ -72,7 +72,9 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<RightTab>('scout');
   const [highlightedZone, setHighlightedZone] = useState<string | null>(null);
+  const [activeRuleId, setActiveRuleId] = useState<string | null>(null);
   const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
+  const isTourPinRef = useRef(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -176,6 +178,8 @@ export function App() {
     setSpeed(1);
     setIsPlaying(true);
     setHighlightedZone(null);
+    setActiveRuleId(null);
+    setPinnedSnapshots((prev) => prev.filter((s) => !s.id.startsWith('tour-')));
     setActiveTab('live');
     setTourStep(1);
     mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: false });
@@ -188,6 +192,7 @@ export function App() {
       setCurrentTime(rule1?.proofTimeSec ?? 9.3);
       setIsPlaying(false);
       setHighlightedZone(rule1?.proofZone ?? 'A-Main');
+      setActiveRuleId(rule1?.id ?? null);
       setActiveTab('scout');
       mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: true });
     }, 3200);
@@ -202,7 +207,9 @@ export function App() {
     const t4 = window.setTimeout(() => {
       // Step 4: Auto-pin composite PNG snapshot to Brief & switch to Brief tab
       setTourStep(4);
+      isTourPinRef.current = true;
       mapCanvasRef.current?.pinSnapshot();
+      isTourPinRef.current = false;
       setActiveTab('brief');
     }, 9600);
 
@@ -251,7 +258,12 @@ export function App() {
     setIsPlaying((p) => !p);
   };
 
-  const handleJumpToProof = (roundNumber: number, timeSec: number, zone: string) => {
+  const handleJumpToProof = (
+    roundNumber: number,
+    timeSec: number,
+    zone: string,
+    ruleId?: string
+  ) => {
     const idx = rounds.findIndex((r) => r.roundNumber === roundNumber);
     if (idx >= 0) {
       setSelectedRoundIndex(idx);
@@ -259,10 +271,12 @@ export function App() {
     setCurrentTime(timeSec);
     setIsPlaying(false);
     setHighlightedZone(zone);
+    setActiveRuleId(ruleId ?? null);
   };
 
   const handlePinSnapshot = (snapshot: PinnedSnapshot) => {
-    setPinnedSnapshots((prev) => [snapshot, ...prev]);
+    const tagged = isTourPinRef.current ? { ...snapshot, id: `tour-${snapshot.id}` } : snapshot;
+    setPinnedSnapshots((prev) => [tagged, ...prev]);
   };
 
   const handleRemoveSnapshot = (id: string) => {
@@ -398,7 +412,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.3</span>
+              <span className="version-pill">v1.4</span>
               <span className="series-sep">·</span>
               <span className="series-title">{activeSeries.title}</span>
             </div>
@@ -547,6 +561,7 @@ export function App() {
             <ScoutingPanel
               rules={scoutingReport.rules}
               lang={lang}
+              activeRuleId={activeRuleId}
               onJumpToProof={handleJumpToProof}
             />
           )}

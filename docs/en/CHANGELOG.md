@@ -48,3 +48,10 @@
 - Docked a slim **24px Tactical Legend Strip** below the canvas (`C9`, `OPP`, `Aim Cone`, `Smoke`, `Flash`, `Recon`, `Molly`, `Spike`).
 - Added **Canvas Player Hover Tooltip** showing agent, role, HP, weapon, and Spike status on hover.
 - Fixed `tsconfig.json` test exclusions (`tsc -b && vite build`: **0 errors**), tagged `v1.3`, and deployed to GitHub Pages.
+
+## v1.4 — Final Diamond Polish (Token Separation, Active Proof Link, Copy Sync & Auto Tour)
+- Added render-only alive token separation (`computeAliveTokenOffsets`, 2 passes, max `12px` offset) so paired teammates in tight lanes (e.g. `Vex` & `Lynx` in Mid Top) remain 100% legible without stacking.
+- Linked **Jump to Proof ↗** to an active golden highlight border on the corresponding right-rail rule card, visually pairing the card with the golden proof ring on the map.
+- Synchronized Opening Duel Aggression `IF` threshold copy strictly with its earliest qualifying proof round timestamp.
+- Repositioned `.tour-narrator-pill` cleanly above the round buttons (`bottom: 108px`) and prevented duplicate Brief snapshots on repeat Auto Tour runs.
+- Verified **21/21 Vitest PASS**, **0 build errors**, tagged `v1.4`, and deployed to GitHub Pages.
