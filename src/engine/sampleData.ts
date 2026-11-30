@@ -88,16 +88,50 @@ function buildRound(params: {
   const step = 0.5;
   const plantTime = params.spikeEvents.find((s) => s.type === 'planted')?.t ?? Infinity;
 
+  // Align v1.0 schematic coordinates (DEF=top, ATK=bottom, A=left, B/C=right)
+  // to official Riot minimap orientation (DEF=left, ATK=right, A=top, B/C=bottom).
+  const alignedScripts: PlayerScript[] = params.scripts.map((s) => ({
+    ...s,
+    waypoints: s.waypoints.map((w) => ({
+      ...w,
+      x: w.y,
+      y: w.x,
+      aimRad: w.aimRad !== undefined ? Math.PI / 2 - w.aimRad : undefined,
+    })),
+  }));
+
+  const alignedAbilities: AbilityEvent[] = params.abilities.map((ab) => ({
+    ...ab,
+    x: ab.y,
+    y: ab.x,
+    endX: ab.endY,
+    endY: ab.endX,
+  }));
+
+  const alignedKills: KillEvent[] = params.kills.map((k) => ({
+    ...k,
+    kx: k.ky,
+    ky: k.kx,
+    vx: k.vy,
+    vy: k.vx,
+  }));
+
+  const alignedSpikeEvents: SpikeEvent[] = params.spikeEvents.map((sp) => ({
+    ...sp,
+    x: sp.y,
+    y: sp.x,
+  }));
+
   // Freeze final death positions for eliminated players
   const deathPos = new Map<string, { x: number; y: number; aimRad: number }>();
-  for (const s of params.scripts) {
+  for (const s of alignedScripts) {
     if (s.deathTime !== undefined) {
       deathPos.set(s.meta.name, sampleWaypoints(s.waypoints, s.deathTime));
     }
   }
 
   for (let t = 0; t <= params.durationSec; t = Math.round((t + step) * 100) / 100) {
-    const players: PlayerSample[] = params.scripts.map((s) => {
+    const players: PlayerSample[] = alignedScripts.map((s) => {
       const isDead = s.deathTime !== undefined && t >= s.deathTime;
       const pos = isDead
         ? deathPos.get(s.meta.name)!
@@ -144,9 +178,9 @@ function buildRound(params: {
     oppLoadoutValue: params.oppLoadoutValue,
     targetSite: params.targetSite,
     ticks,
-    abilities: [...params.abilities].sort((a, b) => a.t - b.t),
-    kills: [...params.kills].sort((a, b) => a.t - b.t),
-    spikeEvents: [...params.spikeEvents].sort((a, b) => a.t - b.t),
+    abilities: [...alignedAbilities].sort((a, b) => a.t - b.t),
+    kills: [...alignedKills].sort((a, b) => a.t - b.t),
+    spikeEvents: [...alignedSpikeEvents].sort((a, b) => a.t - b.t),
   };
 }
 

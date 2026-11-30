@@ -70,22 +70,6 @@ const WB_COLORS = [
   { hex: '#F59E0B', label: 'Callout' },
 ];
 
-function tracePolygon(
-  ctx: CanvasRenderingContext2D,
-  points: Point2D[],
-  offsetX: number,
-  offsetY: number,
-  size: number
-) {
-  if (points.length === 0) return;
-  ctx.beginPath();
-  ctx.moveTo(offsetX + points[0].x * size, offsetY + points[0].y * size);
-  for (let i = 1; i < points.length; i++) {
-    ctx.lineTo(offsetX + points[i].x * size, offsetY + points[i].y * size);
-  }
-  ctx.closePath();
-}
-
 function drawHeatPoints(
   ctx: CanvasRenderingContext2D,
   points: HeatPoint[],
@@ -397,7 +381,25 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const [wbColor, setWbColor] = useState('#00AEEF');
     const [shapes, setShapes] = useState<DrawShape[]>([]);
     const [pinFeedback, setPinFeedback] = useState(false);
+    const [mapImageVersion, setMapImageVersion] = useState(0);
     const activeShapeRef = useRef<DrawShape | null>(null);
+    const mapImagesRef = useRef<Partial<Record<MapId, HTMLImageElement>>>({});
+
+    useEffect(() => {
+      const existing = mapImagesRef.current[mapId];
+      if (existing) {
+        if (existing.complete && existing.naturalWidth > 0) {
+          setMapImageVersion((v) => v + 1);
+        }
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        setMapImageVersion((v) => v + 1);
+      };
+      img.src = `${import.meta.env.BASE_URL}maps/${mapId}.png`;
+      mapImagesRef.current[mapId] = img;
+    }, [mapId]);
 
     const toggleHeatmap = (layer: HeatmapLayer) => {
       setActiveHeatmaps((prev) => ({ ...prev, [layer]: !prev[layer] }));
@@ -496,46 +498,40 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       }
 
       const blueprint = MAP_BLUEPRINTS[mapId];
+      const mapImg = mapImagesRef.current[mapId];
 
-      for (const poly of blueprint.floors) {
-        tracePolygon(ctx, poly.points, offsetX, offsetY, size);
-        ctx.fillStyle = poly.kind === 'site' ? '#172236' : '#121A2A';
-        ctx.fill();
-        ctx.strokeStyle = '#2B3B58';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-
-      for (const site of blueprint.sites) {
+      // Official Riot Games top-down minimap PNG inside centered square viewport
+      if (mapImg && mapImg.complete && mapImg.naturalWidth > 0) {
         ctx.save();
-        tracePolygon(ctx, site.points, offsetX, offsetY, size);
-        ctx.fillStyle = 'rgba(0, 174, 239, 0.06)';
-        ctx.fill();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
-        ctx.font = `800 ${Math.round(size * 0.055)}px Inter, system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(
-          site.label,
-          offsetX + site.center.x * size,
-          offsetY + site.center.y * size
-        );
+        ctx.globalAlpha = 0.9;
+        if ('filter' in ctx) {
+          ctx.filter = 'brightness(0.84) contrast(1.14) saturate(0.82)';
+        }
+        ctx.drawImage(mapImg, offsetX, offsetY, size, size);
         ctx.restore();
       }
 
-      for (const obs of blueprint.obstacles) {
-        tracePolygon(ctx, obs.points, offsetX, offsetY, size);
-        ctx.fillStyle = '#090D16';
+      // Subtle bright site-letter badges (A, B, C) at official site (u, v)
+      for (const site of blueprint.sites) {
+        const sx = offsetX + site.center.x * size;
+        const sy = offsetY + site.center.y * size;
+        const badgeR = Math.max(12, size * 0.024);
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, badgeR, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#334666';
-        ctx.lineWidth = 1.5;
         ctx.stroke();
+
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+        ctx.font = `800 ${Math.round(badgeR * 1.1)}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(site.label, sx, sy + 0.5);
+        ctx.restore();
       }
 
       const normHighlight = highlightedZone?.toUpperCase().replace(/-/g, ' ');
@@ -551,7 +547,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
         if (isHighlighted) {
           ctx.strokeStyle = '#F59E0B';
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
           ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(lx, ly, Math.max(22, size * 0.048), 0, Math.PI * 2);
@@ -559,20 +555,27 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.stroke();
         }
 
+        // Offset site callout text slightly below the site badge so it never overlaps A/B/C
+        const textY = label.emphasis === 'site' ? ly + Math.max(18, size * 0.036) : ly;
+
+        ctx.shadowColor = 'rgba(6, 10, 18, 0.95)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
         ctx.fillStyle = isHighlighted
           ? '#FBBF24'
           : label.emphasis === 'site'
-            ? 'rgba(226, 232, 240, 0.72)'
+            ? 'rgba(241, 245, 249, 0.88)'
             : label.emphasis === 'major'
-              ? 'rgba(148, 163, 184, 0.62)'
-              : 'rgba(148, 163, 184, 0.48)';
+              ? 'rgba(226, 232, 240, 0.78)'
+              : 'rgba(148, 163, 184, 0.72)';
         ctx.font =
           label.emphasis === 'site'
             ? '700 10px Inter, system-ui, sans-serif'
             : '600 9px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label.text, lx, ly);
+        ctx.fillText(label.text, lx, textY);
         ctx.restore();
       }
 
@@ -765,7 +768,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();

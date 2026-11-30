@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { worldToMinimap } from '../maps/mapGeometry';
 import {
   getActiveAbilities,
   interpolateAngle,
@@ -339,5 +340,57 @@ describe('gridParser — interpolatePlayers & getActiveAbilities', () => {
     const at18 = getActiveAbilities(round, 18);
     expect(at18).toHaveLength(1);
     expect(at18[0].event.id).toBe('ab-1');
+  });
+});
+
+describe('gridParser — official Riot world-to-minimap transform', () => {
+  it('converts official Ascent & Haven world coordinates to exact maps_meta.json (u, v)', () => {
+    // Ascent A Site: worldX = 6153.585, worldY = -6626.2114 -> (0.3501, 0.1425)
+    const ascentA = worldToMinimap('ascent', 6153.585, -6626.2114);
+    expect(ascentA.x).toBeCloseTo(0.3501, 3);
+    expect(ascentA.y).toBeCloseTo(0.1425, 3);
+
+    // Haven C Site: worldX = -2378.1328, worldY = -9010.557 -> (0.4177, 0.8211)
+    const havenC = worldToMinimap('haven', -2378.1328, -9010.557);
+    expect(havenC.x).toBeCloseTo(0.4177, 3);
+    expect(havenC.y).toBeCloseTo(0.8211, 3);
+  });
+
+  it('automatically applies Riot official transform in parseGridInput when world coords exceed [0, 1] without custom bounds', () => {
+    const jsonl = [
+      JSON.stringify({ type: 'series-started', id: 'riot-1', title: 'Riot Raw', map: 'ascent' }),
+      JSON.stringify({ type: 'round-started', roundNumber: 1, c9Side: 'DEF' }),
+      JSON.stringify({
+        type: 'player-position',
+        t: 0,
+        playerId: 'p-def',
+        name: 'OXY',
+        team: 'C9',
+        // Ascent Defender Spawn: worldX = 1995.2354, worldY = -9744.923 -> u ≈ 0.1318, v ≈ 0.4336
+        x: 1995.2354,
+        y: -9744.923,
+        aimRad: 0,
+      }),
+      JSON.stringify({
+        type: 'spike-planted',
+        t: 35,
+        site: 'B',
+        // Ascent B Site: worldX = -2344.065, worldY = -7548.511 -> u ≈ 0.2855, v ≈ 0.7373
+        x: -2344.065,
+        y: -7548.511,
+        playerName: 'Kairo',
+      }),
+      JSON.stringify({ type: 'round-ended', winner: 'C9', c9ScoreAfter: 1, oppScoreAfter: 0 }),
+    ].join('\n');
+
+    const res = parseGridInput(jsonl);
+    expect(res.skippedLines).toBe(0);
+    const p = res.series.rounds[0].ticks[0].players[0];
+    expect(p.x).toBeCloseTo(0.1318, 3);
+    expect(p.y).toBeCloseTo(0.4336, 3);
+
+    const spike = res.series.rounds[0].spikeEvents[0];
+    expect(spike.x).toBeCloseTo(0.2855, 3);
+    expect(spike.y).toBeCloseTo(0.7373, 3);
   });
 });

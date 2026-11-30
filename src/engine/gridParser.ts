@@ -1,3 +1,4 @@
+import { worldToMinimap } from '../maps/mapGeometry';
 import type {
   AbilityEvent,
   AbilityType,
@@ -20,11 +21,6 @@ export interface WorldBounds {
   minY: number;
   maxY: number;
 }
-
-const DEFAULT_MAP_BOUNDS: Record<MapId, WorldBounds> = {
-  ascent: { minX: -5200, maxX: 7200, minY: -6200, maxY: 6200 },
-  haven: { minX: -4800, maxX: 6800, minY: -7600, maxY: 4800 },
-};
 
 function clamp01(v: number): number {
   if (Number.isNaN(v)) return 0.5;
@@ -343,12 +339,20 @@ export function parseGridInput(rawText: string): ParseGridResult {
   };
 
   const toNormPoint = (rawX: number, rawY: number): { x: number; y: number } => {
-    const bounds = customBounds ?? DEFAULT_MAP_BOUNDS[map];
-    const alreadyNorm = !customBounds && isNormalizedPair(rawX, rawY);
-    return {
-      x: normalizeCoord(rawX, bounds.minX, bounds.maxX, alreadyNorm),
-      y: normalizeCoord(rawY, bounds.minY, bounds.maxY, alreadyNorm),
-    };
+    if (customBounds) {
+      return {
+        x: normalizeCoord(rawX, customBounds.minX, customBounds.maxX, false),
+        y: normalizeCoord(rawY, customBounds.minY, customBounds.maxY, false),
+      };
+    }
+    if (isNormalizedPair(rawX, rawY)) {
+      return {
+        x: clamp01(rawX),
+        y: clamp01(rawY),
+      };
+    }
+    // Raw Riot/GRID world coordinates -> exact official Riot minimap (u, v)
+    return worldToMinimap(map, rawX, rawY);
   };
 
   for (let i = 0; i < lines.length; i++) {

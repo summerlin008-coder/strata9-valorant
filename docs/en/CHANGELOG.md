@@ -32,3 +32,9 @@
 - Docked Heatmap & Whiteboard controls into a single-row bar above the canvas, keeping `DEF SPAWN` 100% unobstructed.
 - Added bilingual **`▶ Auto Tour`** 5-step guided walkthrough (60fps playback → Rule #1 Proof Jump + Utility heatmap → Counter-arrow & counter-smoke → Composite Brief snapshot → Analytics tab) with zero console errors.
 - Added `README.md`, `LICENSE` (MIT), and `.github/workflows/deploy.yml` for GitHub Pages; archived as `v0.4` and released as `v1.0`.
+
+## v1.1 — Official Riot High-Res Minimaps & Coordinate Transform (Audited & Archived)
+- Integrated official Riot `ascent.png` (22 callouts) and `haven.png` (21 callouts) high-res minimaps, replacing schematic boxes.
+- Implemented exact Riot `worldToMinimap` transform (`gridParser.test.ts` + `scouting.test.ts` + `mapViewport.test.ts`: 19/19 PASS).
+- **Self-audit findings carried into `v1.2`:** Legacy player waypoints clipped walls on Ascent A-Main and spawned out-of-bounds on Haven.
+- **Next iteration (`v1.2`) focus:** Route every player path strictly through walkable corridors verified against the PNG alpha mask (0% wall-clipping unit test!), rebuild Ascent (8 rounds) & Haven (6 rounds) with authentic VCT pro roles (1-3-1 Default, A-Split, Mid-to-B, Fakes, Retakes), and add a live Tactical Phase HUD.
