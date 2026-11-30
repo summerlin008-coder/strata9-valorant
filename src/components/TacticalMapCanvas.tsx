@@ -1,8 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
 import type { HeatPoint } from '../engine/scouting';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
+import {
+  clientToNormalized,
+  computeMapViewport,
+  type MapViewport,
+  normalizedToCanvas,
+} from '../maps/mapViewport';
 import type { MapId, PlayerSample, RoundData } from '../types/telemetry';
+
+export { clientToNormalized, computeMapViewport, normalizedToCanvas };
 
 export type HeatmapLayer = 'duels' | 'default' | 'utility';
 export type WhiteboardTool = 'arrow' | 'pen' | 'smoke' | 'zone';
@@ -16,10 +31,16 @@ export interface PinnedSnapshot {
   caption: string;
 }
 
-interface DrawShape {
+export interface DrawShape {
   tool: WhiteboardTool;
   color: string;
   points: Point2D[];
+}
+
+export interface TacticalMapCanvasHandle {
+  setHeatmaps: (next: Record<HeatmapLayer, boolean>) => void;
+  setWhiteboard: (on: boolean, shapes?: DrawShape[]) => void;
+  pinSnapshot: () => void;
 }
 
 interface TacticalMapCanvasProps {
@@ -271,8 +292,14 @@ function drawPlayer(
   ctx.restore();
 }
 
-function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
+function drawWhiteboardShape(
+  ctx: CanvasRenderingContext2D,
+  shape: DrawShape,
+  viewport: MapViewport
+) {
   if (shape.points.length === 0) return;
+  const pts = shape.points.map((p) => normalizedToCanvas(p.x, p.y, viewport));
+
   ctx.save();
   ctx.strokeStyle = shape.color;
   ctx.fillStyle = shape.color;
@@ -282,14 +309,14 @@ function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
   if (shape.tool === 'pen') {
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(shape.points[0].x, shape.points[0].y);
-    for (let i = 1; i < shape.points.length; i++) {
-      ctx.lineTo(shape.points[i].x, shape.points[i].y);
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
     }
     ctx.stroke();
-  } else if (shape.tool === 'arrow' && shape.points.length >= 2) {
-    const start = shape.points[0];
-    const end = shape.points[shape.points.length - 1];
+  } else if (shape.tool === 'arrow' && pts.length >= 2) {
+    const start = pts[0];
+    const end = pts[pts.length - 1];
     const angle = Math.atan2(end.y - start.y, end.x - start.x);
     const headLen = 12;
 
@@ -312,8 +339,8 @@ function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
     ctx.closePath();
     ctx.fill();
   } else if (shape.tool === 'smoke') {
-    const start = shape.points[0];
-    const end = shape.points[shape.points.length - 1];
+    const start = pts[0];
+    const end = pts[pts.length - 1];
     const r = Math.max(18, Math.hypot(end.x - start.x, end.y - start.y));
     ctx.globalAlpha = 0.24;
     ctx.beginPath();
@@ -324,9 +351,9 @@ function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
     ctx.beginPath();
     ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
     ctx.stroke();
-  } else if (shape.tool === 'zone' && shape.points.length >= 2) {
-    const start = shape.points[0];
-    const end = shape.points[shape.points.length - 1];
+  } else if (shape.tool === 'zone' && pts.length >= 2) {
+    const start = pts[0];
+    const end = pts[pts.length - 1];
     const x = Math.min(start.x, end.x);
     const y = Math.min(start.y, end.y);
     const w = Math.abs(end.x - start.x);
@@ -341,110 +368,115 @@ function drawWhiteboardShape(ctx: CanvasRenderingContext2D, shape: DrawShape) {
   ctx.restore();
 }
 
-export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
-  mapId,
-  round,
-  currentTime,
-  lang = 'en',
-  heatmaps,
-  highlightedZone,
-  onPauseForWhiteboard,
-  onPinSnapshot,
-}) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wbCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const [activeHeatmaps, setActiveHeatmaps] = useState<Record<HeatmapLayer, boolean>>({
-    duels: false,
-    default: false,
-    utility: false,
-  });
-
-  const [whiteboardOn, setWhiteboardOn] = useState(false);
-  const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
-  const [wbColor, setWbColor] = useState('#00AEEF');
-  const [shapes, setShapes] = useState<DrawShape[]>([]);
-  const [pinFeedback, setPinFeedback] = useState(false);
-  const activeShapeRef = useRef<DrawShape | null>(null);
-
-  const toggleHeatmap = (layer: HeatmapLayer) => {
-    setActiveHeatmaps((prev) => ({ ...prev, [layer]: !prev[layer] }));
-  };
-
-  const handleToggleWhiteboard = () => {
-    setWhiteboardOn((prev) => {
-      const next = !prev;
-      if (next && onPauseForWhiteboard) {
-        onPauseForWhiteboard();
-      }
-      return next;
-    });
-  };
-
-  const renderWhiteboard = useCallback(
-    (previewShape?: DrawShape | null) => {
-      const container = containerRef.current;
-      const wbCanvas = wbCanvasRef.current;
-      if (!container || !wbCanvas) return;
-
-      const rect = container.getBoundingClientRect();
-      const width = Math.max(320, rect.width);
-      const height = Math.max(320, rect.height);
-      const dpr = window.devicePixelRatio || 1;
-
-      if (wbCanvas.width !== Math.round(width * dpr) || wbCanvas.height !== Math.round(height * dpr)) {
-        wbCanvas.width = Math.round(width * dpr);
-        wbCanvas.height = Math.round(height * dpr);
-      }
-
-      const ctx = wbCanvas.getContext('2d');
-      if (!ctx) return;
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, width, height);
-
-      for (const s of shapes) {
-        drawWhiteboardShape(ctx, s);
-      }
-      if (previewShape) {
-        drawWhiteboardShape(ctx, previewShape);
-      }
-      ctx.restore();
+export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMapCanvasProps>(
+  function TacticalMapCanvas(
+    {
+      mapId,
+      round,
+      currentTime,
+      lang = 'en',
+      heatmaps,
+      highlightedZone,
+      onPauseForWhiteboard,
+      onPinSnapshot,
     },
-    [shapes]
-  );
+    ref
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const wbCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    const canvas = canvasRef.current;
-    if (!container || !canvas) return;
+    const [activeHeatmaps, setActiveHeatmaps] = useState<Record<HeatmapLayer, boolean>>({
+      duels: false,
+      default: false,
+      utility: false,
+    });
 
-    const renderFrame = () => {
-      const rect = container.getBoundingClientRect();
-      const width = Math.max(320, rect.width);
-      const height = Math.max(320, rect.height);
-      const dpr = window.devicePixelRatio || 1;
+    const [whiteboardOn, setWhiteboardOn] = useState(false);
+    const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
+    const [wbColor, setWbColor] = useState('#00AEEF');
+    const [shapes, setShapes] = useState<DrawShape[]>([]);
+    const [pinFeedback, setPinFeedback] = useState(false);
+    const activeShapeRef = useRef<DrawShape | null>(null);
 
-      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-      }
+    const toggleHeatmap = (layer: HeatmapLayer) => {
+      setActiveHeatmaps((prev) => ({ ...prev, [layer]: !prev[layer] }));
+    };
 
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    const handleToggleWhiteboard = () => {
+      setWhiteboardOn((prev) => {
+        const next = !prev;
+        if (next && onPauseForWhiteboard) {
+          onPauseForWhiteboard();
+        }
+        return next;
+      });
+    };
 
-      ctx.save();
-      ctx.scale(dpr, dpr);
+    const renderWhiteboard = useCallback(
+      (previewShape?: DrawShape | null) => {
+        const container = containerRef.current;
+        const wbCanvas = wbCanvasRef.current;
+        if (!container || !wbCanvas) return;
 
-      ctx.fillStyle = '#090D16';
-      ctx.fillRect(0, 0, width, height);
+        const rect = container.getBoundingClientRect();
+        const vp = computeMapViewport(rect.width, rect.height);
+        const dpr = window.devicePixelRatio || 1;
 
-      const padding = 18;
-      const size = Math.min(width, height) - padding * 2;
-      const offsetX = (width - size) / 2;
-      const offsetY = (height - size) / 2;
+        if (
+          wbCanvas.width !== Math.round(vp.cssW * dpr) ||
+          wbCanvas.height !== Math.round(vp.cssH * dpr)
+        ) {
+          wbCanvas.width = Math.round(vp.cssW * dpr);
+          wbCanvas.height = Math.round(vp.cssH * dpr);
+        }
+
+        const ctx = wbCanvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, vp.cssW, vp.cssH);
+
+        for (const s of shapes) {
+          drawWhiteboardShape(ctx, s, vp);
+        }
+        if (previewShape) {
+          drawWhiteboardShape(ctx, previewShape, vp);
+        }
+        ctx.restore();
+      },
+      [shapes]
+    );
+
+    useEffect(() => {
+      const container = containerRef.current;
+      const canvas = canvasRef.current;
+      if (!container || !canvas) return;
+
+      const renderFrame = () => {
+        const rect = container.getBoundingClientRect();
+        const vp = computeMapViewport(rect.width, rect.height);
+        const width = vp.cssW;
+        const height = vp.cssH;
+        const offsetX = vp.ox;
+        const offsetY = vp.oy;
+        const size = vp.size;
+        const dpr = window.devicePixelRatio || 1;
+
+        if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        ctx.fillStyle = '#090D16';
+        ctx.fillRect(0, 0, width, height);
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
       ctx.lineWidth = 1;
@@ -739,18 +771,16 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
     renderWhiteboard();
   }, [shapes, renderWhiteboard]);
 
-  const getLocalPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point2D => {
+  const getNormalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point2D => {
     const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
+    const vp = computeMapViewport(rect.width, rect.height);
+    return clientToNormalized(e.clientX, e.clientY, rect, vp);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!whiteboardOn) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const pt = getLocalPoint(e);
+    const pt = getNormalizedPoint(e);
     activeShapeRef.current = {
       tool: wbTool,
       color: wbColor,
@@ -761,12 +791,12 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!whiteboardOn || !activeShapeRef.current) return;
-    const pt = getLocalPoint(e);
+    const pt = getNormalizedPoint(e);
     const cur = activeShapeRef.current;
 
     if (cur.tool === 'pen') {
       const last = cur.points[cur.points.length - 1];
-      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) {
+      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.003) {
         cur.points.push(pt);
       }
     } else {
@@ -787,7 +817,7 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
   const handleUndo = () => setShapes((prev) => prev.slice(0, -1));
   const handleClear = () => setShapes([]);
 
-  const handlePinToBrief = () => {
+  const handlePinToBrief = useCallback(() => {
     const base = canvasRef.current;
     const overlay = wbCanvasRef.current;
     if (!base || !overlay || !onPinSnapshot) return;
@@ -813,7 +843,22 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
 
     setPinFeedback(true);
     setTimeout(() => setPinFeedback(false), 1600);
-  };
+  }, [currentTime, mapId, onPinSnapshot, round.roundNumber]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setHeatmaps: (next) => setActiveHeatmaps(next),
+      setWhiteboard: (on, nextShapes) => {
+        setWhiteboardOn(on);
+        if (nextShapes !== undefined) {
+          setShapes(nextShapes);
+        }
+      },
+      pinSnapshot: () => handlePinToBrief(),
+    }),
+    [handlePinToBrief]
+  );
 
   const labels = {
     duels: lang === 'zh' ? '首杀热力' : 'Duels',
@@ -836,29 +881,9 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="tactical-canvas-wrap">
-      <canvas ref={canvasRef} className="tactical-canvas" />
-      <canvas
-        ref={wbCanvasRef}
-        className={`whiteboard-canvas ${whiteboardOn ? 'active' : ''}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-      />
-
-      <div className="canvas-overlay-badge">
-        <span className="badge-dot" />
-        <span>
-          R{round.roundNumber} · C9 {round.c9Side}
-        </span>
-        <span className="badge-sep">|</span>
-        <span className="mono">
-          {round.c9ScoreAfter} – {round.oppScoreAfter}
-        </span>
-      </div>
-
-      {/* Floating Map Stage Toolbar */}
-      <div className="map-stage-toolbar">
+    <div className="tactical-stage">
+      {/* Docked Single-Row Map Stage Bar (outside map canvas, never overlaps DEF SPAWN) */}
+      <div className="map-stage-bar">
         <div className="toolbar-group">
           <button
             type="button"
@@ -881,21 +906,20 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
           >
             {labels.utility}
           </button>
+
+          <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className={`stage-btn wb-toggle ${whiteboardOn ? 'active-c9' : ''}`}
+            onClick={handleToggleWhiteboard}
+          >
+            {labels.whiteboard}
+          </button>
         </div>
 
-        <div className="toolbar-divider" />
-
-        <button
-          type="button"
-          className={`stage-btn wb-toggle ${whiteboardOn ? 'active-c9' : ''}`}
-          onClick={handleToggleWhiteboard}
-        >
-          {labels.whiteboard}
-        </button>
-
         {whiteboardOn && (
-          <>
-            <div className="toolbar-divider" />
+          <div className="wb-inline-strip">
             <div className="toolbar-group">
               {(['arrow', 'pen', 'smoke', 'zone'] as WhiteboardTool[]).map((t) => (
                 <button
@@ -945,9 +969,31 @@ export const TacticalMapCanvas: React.FC<TacticalMapCanvasProps> = ({
                 {labels.pin}
               </button>
             </div>
-          </>
+          </div>
         )}
+      </div>
+
+      <div ref={containerRef} className="tactical-canvas-wrap">
+        <canvas ref={canvasRef} className="tactical-canvas" />
+        <canvas
+          ref={wbCanvasRef}
+          className={`whiteboard-canvas ${whiteboardOn ? 'active' : ''}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+        />
+
+        <div className="canvas-overlay-badge">
+          <span className="badge-dot" />
+          <span>
+            R{round.roundNumber} · C9 {round.c9Side}
+          </span>
+          <span className="badge-sep">|</span>
+          <span className="mono">
+            {round.c9ScoreAfter} – {round.oppScoreAfter}
+          </span>
+        </div>
       </div>
     </div>
   );
-};
+});

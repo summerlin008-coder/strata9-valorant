@@ -26,3 +26,9 @@
   1. Fix ~23% horizontal X-axis offset on Whiteboard pointer-to-map coordinate mapping so strokes land pixel-exact under the cursor.
   2. Dock the Map & Whiteboard controls into a clean single-row bar above the canvas so it never wraps over `DEF SPAWN`.
 - **Next iteration (`v0.4`) focus:** Pixel-exact Whiteboard pointer calibration, single-row docked toolbar, optional 1-click **Auto Tour** guided demo walkthrough, MIT License, and GitHub Pages workflow.
+
+## v0.4 & v1.0 — Pixel-Exact Whiteboard, Docked Single-Row Bar, Auto Tour & Release (Final Audit Passed)
+- Extracted shared viewport projection helpers (`src/maps/mapViewport.ts`) with 4 round-trip unit tests (`17/17` total PASS); verified pixel-exact arrow drawing from `MID TOP` to `A SITE` with zero horizontal drift.
+- Docked Heatmap & Whiteboard controls into a single-row bar above the canvas, keeping `DEF SPAWN` 100% unobstructed.
+- Added bilingual **`▶ Auto Tour`** 5-step guided walkthrough (60fps playback → Rule #1 Proof Jump + Utility heatmap → Counter-arrow & counter-smoke → Composite Brief snapshot → Analytics tab) with zero console errors.
+- Added `README.md`, `LICENSE` (MIT), and `.github/workflows/deploy.yml` for GitHub Pages; archived as `v0.4` and released as `v1.0`.

@@ -288,7 +288,15 @@ body,
   color: var(--text-muted);
 }
 
-/* Tactical Canvas */
+/* Tactical Canvas Stage (docked bar + canvas wrapper) */
+.tactical-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+}
+
 .tactical-canvas-wrap {
   position: relative;
   flex: 1;
@@ -814,21 +822,36 @@ body,
   cursor: crosshair;
 }
 
-.map-stage-toolbar {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 5;
+/* v0.4 Docked Single-Row Map Stage Bar */
+.map-stage-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: rgba(9, 13, 22, 0.88);
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(8px);
-  max-width: calc(100% - 190px);
+  flex-shrink: 0;
+}
+
+.wb-inline-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  animation: wbSlideIn 0.16s ease-out;
+}
+
+@keyframes wbSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .toolbar-group {
@@ -1484,4 +1507,80 @@ body,
   color: var(--text-muted);
   line-height: 1.45;
   text-align: center;
+}
+
+/* v0.4 Auto Tour Button & Narrator Pill */
+.tour-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 174, 239, 0.14);
+  border: 1px solid rgba(0, 174, 239, 0.45);
+  color: var(--c9-blue);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.tour-btn:hover {
+  background: rgba(0, 174, 239, 0.24);
+}
+
+.tour-btn.active {
+  background: rgba(255, 70, 85, 0.16);
+  border-color: rgba(255, 70, 85, 0.5);
+  color: var(--opp-coral);
+}
+
+.tour-narrator-pill {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.9);
+  border: 1px solid rgba(0, 174, 239, 0.45);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  max-width: min(92vw, 680px);
+}
+
+.tour-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c9-blue);
+  box-shadow: 0 0 8px var(--c9-blue);
+  flex-shrink: 0;
+  animation: tourPulse 1.2s ease-in-out infinite;
+}
+
+.tour-narrator-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes tourPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
 }

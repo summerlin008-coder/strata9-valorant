@@ -3,8 +3,10 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { BriefPanel } from './components/BriefPanel';
 import { ScoutingPanel } from './components/ScoutingPanel';
 import {
+  type DrawShape,
   type PinnedSnapshot,
   TacticalMapCanvas,
+  type TacticalMapCanvasHandle,
 } from './components/TacticalMapCanvas';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { interpolatePlayers, parseGridInput } from './engine/gridParser';
@@ -24,6 +26,29 @@ interface TimelineEventItem {
   detail: string;
   badge?: string;
 }
+
+const TOUR_CAPTIONS: Record<number, { en: string; zh: string }> = {
+  1: {
+    en: '1/5 · Ascent 60fps Live Playback — Movement trails & directional aim cones',
+    zh: '1/5 · Ascent 60fps 实时回放 — 移动轨迹与朝向视野锥',
+  },
+  2: {
+    en: '2/5 · Rule #1 Proof Jump (R1 0:09.3 A-Main) + Utility Heatmap',
+    zh: '2/5 · 一键跳转规律 #1 证据帧（R1 0:09.3 A-Main）+ 道具热力图',
+  },
+  3: {
+    en: '3/5 · Tactical Whiteboard — C9 counter-arrow & counter-smoke over A-Main/Tree',
+    zh: '3/5 · 战术白板 — 在 A-Main/Tree 绘制 C9 反制箭头与封烟策略',
+  },
+  4: {
+    en: '4/5 · Composite PNG Snapshot pinned to Match Brief',
+    zh: '4/5 · 合成高清战术快照并钉选至赛前简报',
+  },
+  5: {
+    en: '5/5 · Match Analytics — Site Splits, Economy Win Rates & Utility Timing',
+    zh: '5/5 · 比赛数据洞察 — 包点分布、经济胜率与道具时序直方图',
+  },
+};
 
 function formatSec(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -48,9 +73,12 @@ export function App() {
   const [activeTab, setActiveTab] = useState<RightTab>('scout');
   const [highlightedZone, setHighlightedZone] = useState<string | null>(null);
   const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
+  const [tourStep, setTourStep] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeEventRef = useRef<HTMLButtonElement | null>(null);
+  const mapCanvasRef = useRef<TacticalMapCanvasHandle | null>(null);
+  const tourTimersRef = useRef<number[]>([]);
 
   const currentRound = rounds[selectedRoundIndex] ?? rounds[0];
 
@@ -98,7 +126,102 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const stopTour = () => {
+    tourTimersRef.current.forEach((id) => window.clearTimeout(id));
+    tourTimersRef.current = [];
+    setTourStep(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      tourTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const startTour = () => {
+    stopTour();
+    const ascentSeries = BUILTIN_SERIES.ascent;
+    const ascentScouting = analyzeMatchScouting(ascentSeries);
+    const rule1 = ascentScouting.rules[0];
+    const proofRoundIdx = Math.max(
+      0,
+      ascentSeries.rounds.findIndex((r) => r.roundNumber === (rule1?.proofRoundNumber ?? 1))
+    );
+
+    const demoShapes: DrawShape[] = [
+      {
+        tool: 'arrow',
+        color: '#00AEEF',
+        points: [
+          { x: 0.375, y: 0.315 }, // Tree
+          { x: 0.215, y: 0.445 }, // A-Main choke
+        ],
+      },
+      {
+        tool: 'smoke',
+        color: '#10B981',
+        points: [
+          { x: 0.19, y: 0.45 }, // A-Main entrance
+          { x: 0.238, y: 0.45 },
+        ],
+      },
+    ];
+
+    // Step 1: Ascent 60fps live playback
+    setImportedSeries(null);
+    setImportStatus(null);
+    setSelectedMap('ascent');
+    setSelectedRoundIndex(0);
+    setCurrentTime(1.5);
+    setSpeed(1);
+    setIsPlaying(true);
+    setHighlightedZone(null);
+    setActiveTab('live');
+    setTourStep(1);
+    mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: false });
+    mapCanvasRef.current?.setWhiteboard(false, []);
+
+    const t2 = window.setTimeout(() => {
+      // Step 2: Jump to Proof on Rule #1 + Utility heatmap
+      setTourStep(2);
+      setSelectedRoundIndex(proofRoundIdx);
+      setCurrentTime(rule1?.proofTimeSec ?? 9.3);
+      setIsPlaying(false);
+      setHighlightedZone(rule1?.proofZone ?? 'A-Main');
+      setActiveTab('scout');
+      mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: true });
+    }, 3200);
+
+    const t3 = window.setTimeout(() => {
+      // Step 3: Enable Whiteboard & draw C9 counter-arrow + emerald counter-smoke
+      setTourStep(3);
+      setIsPlaying(false);
+      mapCanvasRef.current?.setWhiteboard(true, demoShapes);
+    }, 6400);
+
+    const t4 = window.setTimeout(() => {
+      // Step 4: Auto-pin composite PNG snapshot to Brief & switch to Brief tab
+      setTourStep(4);
+      mapCanvasRef.current?.pinSnapshot();
+      setActiveTab('brief');
+    }, 9600);
+
+    const t5 = window.setTimeout(() => {
+      // Step 5: Switch to Analytics tab
+      setTourStep(5);
+      setActiveTab('analytics');
+    }, 12800);
+
+    const tEnd = window.setTimeout(() => {
+      setTourStep(null);
+      tourTimersRef.current = [];
+    }, 16000);
+
+    tourTimersRef.current = [t2, t3, t4, t5, tEnd];
+  };
+
   const handleMapSwitch = (mapId: MapId) => {
+    stopTour();
     setImportedSeries(null);
     setImportStatus(null);
     setSelectedMap(mapId);
@@ -275,7 +398,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v0.3</span>
+              <span className="version-pill">v0.4</span>
               <span className="series-sep">·</span>
               <span className="series-title">{activeSeries.title}</span>
             </div>
@@ -287,6 +410,20 @@ export function App() {
 
         <div className="top-controls">
           {importStatus && <span className="import-badge">{importStatus}</span>}
+
+          <button
+            type="button"
+            className={`tour-btn ${tourStep !== null ? 'active' : ''}`}
+            onClick={tourStep !== null ? stopTour : startTour}
+          >
+            {tourStep !== null
+              ? lang === 'zh'
+                ? '■ 停止导览'
+                : '■ Stop Tour'
+              : lang === 'zh'
+                ? '▶ 自动导览'
+                : '▶ Auto Tour'}
+          </button>
 
           <button
             type="button"
@@ -362,6 +499,7 @@ export function App() {
           </div>
 
           <TacticalMapCanvas
+            ref={mapCanvasRef}
             mapId={activeSeries.map}
             round={currentRound}
             currentTime={currentTime}
@@ -520,6 +658,13 @@ export function App() {
           )}
         </aside>
       </main>
+
+      {tourStep !== null && TOUR_CAPTIONS[tourStep] && (
+        <div className="tour-narrator-pill" role="status" aria-live="polite">
+          <span className="tour-pulse-dot" />
+          <span className="tour-narrator-text">{TOUR_CAPTIONS[tourStep][lang]}</span>
+        </div>
+      )}
     </div>
   );
 }
