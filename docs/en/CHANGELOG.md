@@ -75,3 +75,12 @@
 - Added a permanent architectural **20m Scale Bar** (`20m · Knife 3.0s · Rifle 3.7s`) and an interactive **`Ruler`** drag tool in the docked toolbar measuring real meters and exact Knife/Rifle/Walk rotate times between any two map callouts (live-verified `A-Site → B-Site · 86m · Knife 12.7s · Rifle 15.9s · Walk 25.5s`).
 - Verified **29/29 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v1.7`) focus:** Category 1 Core #1 — **Utility Placement & Placeable Ability Intelligence Engine**, prioritizing Placeables (`Vyse Shear/Arc Rose/Razorvine`, `Cypher Trapwire`, `Killjoy Alarmbot/Turret`, `Deadlock Barrier/Sonic Sensor`) with cast-to-inferred-landing 3D aim rays, spatial clusters, and hard `n/N` round ratios.
+
+
+## v1.7 — Category 1 Core #1: Utility Placement & Placeable Ability Intelligence Engine (Audited & Archived)
+- Implemented `src/engine/utilityIntel.ts`, `src/engine/utilityIntel.test.ts`, and the dedicated **`Util`** right-rail intelligence workbench aligned directly with the Devpost Category 1 rubric:
+  - **Official Priority Taxonomy**: Prioritizes **Placeables** (`Vyse Shear/Arc Rose/Razorvine`, `Cypher Trapwire`, `Killjoy Alarmbot/Turret`, `Deadlock Barrier/Sonic Sensor`) followed by Recon, Smokes, Stall, and Flashes.
+  - **3D Cast-to-Inferred-Landing Spatial Overlay**: Visualizes exact cast rings, dashed 3D aim projection rays, inferred landing diamonds, category density glow, and anti-collision cluster badges directly on the Riot minimap.
+  - **Dynamic Multi-Axis Filtering & Cloud9 Self-Scouting**: Filter by Opponent vs **Self-Scout Cloud9**, Side (`ALL / DEF / ATK`), Time Window (`0–20s / 20–40s / 40s+`), Category, Player, and Specific Ability. Live-verified on Sentinels vs Cloud9 (`Zellsis (Vyse) · Razorvine @ B-Main · 8/12R (67%) · 100% 3D AIM`) and Cloud9 Self-Scout (`Xeppaa (Vyse) · Shear @ Mid-Market · 9/10R (90%)`), with actionable `COUNTER` / `SELF-FIX` recommendations and 1-click `Jump Proof ↗`.
+- Verified **31/31 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v1.8`) focus:** Category 1 Core #2 — **Operator & Odin Tendency Profiler** tracking buy/possession rates, holder shifts, **aggressive forward angles vs passive holds**, and **`0–20s / 20–40s / 40s+`** time-window splits with sniper sightline map overlays.

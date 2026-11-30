@@ -76,3 +76,12 @@
 - 画布左下角新增常驻建筑级 **20 米物理比例尺（`20m · Knife 3.0s · Rifle 3.7s`）**；工具栏新增 **`Ruler / 测距标尺`**，支持在地图任意两点间拖拽，实时显示两点报点名、真实米数与持刀/步枪/静步转点耗时（实机验证 Ascent `A-Site → B-Site · 86m · Knife 12.7s · Rifle 15.9s · Walk 25.5s`）。
 - 全量 **29/29 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
 - **下一轮（v1.7）核心改动**：紧扣 Category 1 官方赛题核心 #1——上线 **道具落点与放置类技能情报引擎（Utility Placement & Placeable Ability Intelligence）**，按官方优先级分层（Placeable 陷阱/墙/炮台 → Recon → Smokes → Stall → Flashes），在地图上可视化 **施法点 → 3D 朝向投射射线 → 推算落点簇 + 样本比（如 `9/12 rounds (75%)`）**。
+
+
+## v1.7 — Category 1 核心 #1：道具落点与放置类技能情报引擎（已实机验收存档）
+- 严格对照 Cloud9 × JetBrains Category 1 官方评审清单，新增 `src/engine/utilityIntel.ts`、`src/engine/utilityIntel.test.ts` 与右栏 **`Util / 道具`** 情报面板：
+  - **官方优先级分层**：将 **Placeable 放置类技能**（Vyse Shear/Arc Rose/Razorvine、Cypher Trapwire、Killjoy Alarmbot/Turret、Deadlock Barrier/Sonic Sensor）置于首位，随后为 Recon、Smokes、Stall、Flashes；
+  - **3D 施法到落点推算叠加**：直接结合 GRID Ability Supplement 3D 朝向与施法坐标，在 Riot 地图上渲染 **施法空心环 → 3D 虚线投射向量 → 推算落点菱形与密度热力 + 防重叠聚类标牌**；
+  - **对手侦察 ↔ Cloud9 自检一键切换**：实机验证 Sentinels DEF 放置类习惯（`Zellsis (Vyse) · Razorvine @ B-Main · 8/12R (67%) · 100% 3D AIM`）及 Cloud9 自检防线暴露（`Xeppaa (Vyse) · Shear @ Mid-Market · 9/10R (90%)`），每条卡片均附明确反制/自检修正建议与一键 `Jump Proof ↗`。
+- 全量 **31/31 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
+- **下一轮（v1.8）核心改动**：上线 Category 1 官方核心 #2——**冥驹与重武器倾向画像引擎（Operator & Odin Tendency Profiler）**，按时间窗口（`0–20s / 20–40s / 40s+`）统计持有率、主狙手、转手记录、**前压激进架点 vs 稳健架枪位**分类及地图狙击射线热图。

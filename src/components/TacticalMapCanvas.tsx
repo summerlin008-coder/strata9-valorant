@@ -17,6 +17,7 @@ import {
   type WalkabilityMask,
 } from '../engine/losEngine';
 import type { HeatPoint } from '../engine/scouting';
+import type { UtilityCastPoint, UtilityCluster } from '../engine/utilityIntel';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import {
   clientToNormalized,
@@ -62,6 +63,12 @@ interface TacticalMapCanvasProps {
     defaultFootprint: HeatPoint[];
     utilityCasts: HeatPoint[];
   };
+  /** When set (e.g. Util Intel tab active), renders Cast -> 3D Aim Ray -> Inferred Landing overlay */
+  utilityOverlay?: {
+    points: UtilityCastPoint[];
+    clusters: UtilityCluster[];
+    selectedClusterId: string | null;
+  } | null;
   highlightedZone?: string | null;
   onPauseForWhiteboard?: () => void;
   onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
@@ -490,6 +497,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       currentTime,
       lang = 'en',
       heatmaps,
+      utilityOverlay,
       highlightedZone,
       onPauseForWhiteboard,
       onPinSnapshot,
@@ -749,6 +757,111 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         if (activeHeatmaps.duels) {
           drawHeatPoints(ctx, heatmaps.openingDuels, '255, 70, 85', 28, offsetX, offsetY, size);
         }
+      }
+
+      // v1.7 Category 1 Utility Placement & 3D Aim Cast -> Inferred Landing Overlay
+      if (utilityOverlay && utilityOverlay.points.length > 0) {
+        const catRgb: Record<string, string> = {
+          placeable: '16, 185, 129',
+          recon: '56, 189, 248',
+          smoke: '192, 132, 252',
+          stall: '251, 146, 60',
+          flash: '250, 204, 21',
+          ultimate: '244, 63, 94',
+          movement: '148, 163, 184',
+        };
+        const selectedCluster = utilityOverlay.selectedClusterId
+          ? utilityOverlay.clusters.find((c) => c.id === utilityOverlay.selectedClusterId) ?? null
+          : null;
+        const activePoints = selectedCluster
+          ? selectedCluster.casts
+          : utilityOverlay.points.slice(0, 80);
+
+        for (const pt of activePoints) {
+          const rgb = catRgb[pt.category] ?? '16, 185, 129';
+          const lx = offsetX + pt.landX * size;
+          const ly = offsetY + pt.landY * size;
+          const r = selectedCluster ? Math.max(18, size * 0.04) : Math.max(14, size * 0.03);
+          const grad = ctx.createRadialGradient(lx, ly, 1, lx, ly, r);
+          grad.addColorStop(0, `rgba(${rgb}, 0.42)`);
+          grad.addColorStop(0.65, `rgba(${rgb}, 0.14)`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(lx, ly, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const rayPoints = selectedCluster ? selectedCluster.casts : activePoints.slice(0, 22);
+        ctx.save();
+        for (const pt of rayPoints) {
+          const rgb = catRgb[pt.category] ?? '16, 185, 129';
+          const cx = offsetX + pt.castX * size;
+          const cy = offsetY + pt.castY * size;
+          const lx = offsetX + pt.landX * size;
+          const ly = offsetY + pt.landY * size;
+
+          if (pt.inferredLanding && Math.hypot(lx - cx, ly - cy) > 4) {
+            ctx.strokeStyle = `rgba(${rgb}, ${selectedCluster ? 0.88 : 0.48})`;
+            ctx.lineWidth = selectedCluster ? 1.6 : 1.05;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(lx, ly);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = `rgba(${rgb}, 0.95)`;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly - 4);
+          ctx.lineTo(lx + 4, ly);
+          ctx.lineTo(lx, ly + 4);
+          ctx.lineTo(lx - 4, ly);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        const labeledClusters = selectedCluster
+          ? [selectedCluster]
+          : utilityOverlay.clusters.slice(0, 3);
+        const placedPills: Array<{ x: number; y: number; w: number; h: number }> = [];
+        for (const cl of labeledClusters) {
+          const mx = offsetX + cl.meanLandX * size;
+          const my = offsetY + cl.meanLandY * size;
+          const tag = `${cl.playerName} · ${cl.abilityName} ${cl.roundsHit}/${cl.eligibleRounds} (${cl.roundRatePct}%)`;
+          ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+          const tw = ctx.measureText(tag).width + 12;
+          const th = 17;
+          const bx = Math.max(8, Math.min(width - tw - 8, mx - tw / 2));
+          let by = Math.max(8, my - 22);
+          for (const prev of placedPills) {
+            const overlapX = bx < prev.x + prev.w + 4 && bx + tw + 4 > prev.x;
+            const overlapY = Math.abs(by - prev.y) < th + 3;
+            if (overlapX && overlapY) {
+              by = Math.max(8, prev.y - th - 4);
+            }
+          }
+          placedPills.push({ x: bx, y: by, w: tw, h: th });
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+          ctx.strokeStyle = `rgba(${catRgb[cl.category] ?? '16, 185, 129'}, 0.85)`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, tw, th, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, bx + 6, by + th / 2);
+        }
+        ctx.restore();
       }
 
       const activeAbilities = getActiveAbilities(round, currentTime);
@@ -1028,7 +1141,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, highlightedZone, rulerLine, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, highlightedZone, rulerLine, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();

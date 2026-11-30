@@ -3,6 +3,7 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { BriefPanel } from './components/BriefPanel';
 import { MatchLibraryModal } from './components/MatchLibraryModal';
 import { ScoutingPanel } from './components/ScoutingPanel';
+import { UtilityIntelPanel } from './components/UtilityIntelPanel';
 import {
   type DrawShape,
   type PinnedSnapshot,
@@ -14,9 +15,10 @@ import { interpolatePlayers, parseGridInput } from './engine/gridParser';
 import { parseRealGridSeries } from './engine/realGridParser';
 import { BUILTIN_SERIES } from './engine/sampleData';
 import { analyzeMatchScouting } from './engine/scouting';
+import { analyzeUtilityPlacement, type UtilityFilter } from './engine/utilityIntel';
 import type { GridCatalogItem, GridCatalogResponse, MatchSeries } from './types/telemetry';
 
-type RightTab = 'scout' | 'live' | 'analytics' | 'brief';
+type RightTab = 'scout' | 'utility' | 'live' | 'analytics' | 'brief';
 type Lang = 'en' | 'zh';
 
 interface TimelineEventItem {
@@ -82,6 +84,15 @@ export function App() {
   const [activeTab, setActiveTab] = useState<RightTab>('scout');
   const [highlightedZone, setHighlightedZone] = useState<string | null>(null);
   const [activeRuleId, setActiveRuleId] = useState<string | null>(null);
+  const [utilityFilter, setUtilityFilter] = useState<UtilityFilter>({
+    team: 'OPP',
+    side: 'DEF',
+    category: 'placeable',
+    timeWindow: 'all',
+    playerName: 'ALL',
+    abilityId: 'ALL',
+  });
+  const [selectedUtilClusterId, setSelectedUtilClusterId] = useState<string | null>(null);
   const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
   const isTourPinRef = useRef(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
@@ -96,6 +107,11 @@ export function App() {
   const scoutingReport = useMemo(
     () => analyzeMatchScouting(activeSeries),
     [activeSeries]
+  );
+
+  const utilityIntelReport = useMemo(
+    () => analyzeUtilityPlacement(activeSeries, utilityFilter),
+    [activeSeries, utilityFilter]
   );
 
   // 60fps requestAnimationFrame playback loop
@@ -491,8 +507,9 @@ export function App() {
 
   const tabLabels: Record<RightTab, string> = {
     scout: lang === 'zh' ? '侦察' : 'Scout',
+    utility: lang === 'zh' ? '道具' : 'Util',
     live: lang === 'zh' ? '实时' : 'Live',
-    analytics: lang === 'zh' ? '数据' : 'Analytics',
+    analytics: lang === 'zh' ? '数据' : 'Data',
     brief: lang === 'zh' ? '简报' : 'Brief',
   };
 
@@ -505,7 +522,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.6</span>
+              <span className="version-pill">v1.7</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -621,6 +638,15 @@ export function App() {
             currentTime={currentTime}
             lang={lang}
             heatmaps={scoutingReport.heatmaps}
+            utilityOverlay={
+              activeTab === 'utility'
+                ? {
+                    points: utilityIntelReport.points,
+                    clusters: utilityIntelReport.clusters,
+                    selectedClusterId: selectedUtilClusterId,
+                  }
+                : null
+            }
             highlightedZone={highlightedZone}
             onPauseForWhiteboard={() => setIsPlaying(false)}
             onPinSnapshot={handlePinSnapshot}
@@ -641,8 +667,8 @@ export function App() {
 
         {/* Right Rail: Clean 4-Tab Coach Workbench */}
         <aside className="hud-rail">
-          <div className="rail-tabs" role="tablist">
-            {(['scout', 'live', 'analytics', 'brief'] as RightTab[]).map((tab) => (
+          <div className="rail-tabs rail-tabs-5" role="tablist">
+            {(['scout', 'utility', 'live', 'analytics', 'brief'] as RightTab[]).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -665,6 +691,23 @@ export function App() {
               lang={lang}
               activeRuleId={activeRuleId}
               onJumpToProof={handleJumpToProof}
+            />
+          )}
+
+          {activeTab === 'utility' && (
+            <UtilityIntelPanel
+              report={utilityIntelReport}
+              filter={utilityFilter}
+              c9Name={activeSeries.c9TeamName}
+              oppName={activeSeries.oppTeamName}
+              selectedClusterId={selectedUtilClusterId}
+              lang={lang}
+              onChangeFilter={(next) => {
+                setUtilityFilter(next);
+                setSelectedUtilClusterId(null);
+              }}
+              onSelectCluster={(cl) => setSelectedUtilClusterId(cl ? cl.id : null)}
+              onJumpToProof={(rn, ts, z) => handleJumpToProof(rn, ts, z)}
             />
           )}
 
