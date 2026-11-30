@@ -2731,3 +2731,143 @@ body,
 .op-zone-name {
   color: #fbbf24;
 }
+
+
+/* v1.9 Win Probability Sparkline, Turning Points & Live Dual-Team Metrics */
+.live-metric-chip {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(9, 13, 22, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 5px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.score-center-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spike-countdown-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.wp-climax-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wp-spark-wrap {
+  display: grid;
+  grid-template-columns: 58px 1fr 58px;
+  align-items: center;
+  gap: 8px;
+}
+
+.wp-side-label {
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.wp-side-label.c9 {
+  color: var(--c9-blue);
+}
+
+.wp-side-label.opp {
+  color: var(--opp-coral);
+  text-align: right;
+}
+
+.wp-spark-svg {
+  width: 100%;
+  height: 22px;
+  display: block;
+  cursor: pointer;
+  background: rgba(9, 13, 22, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 5px;
+}
+
+.tp-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 1px;
+}
+
+.tp-row-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tp-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-secondary);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.tp-chip:hover {
+  border-color: rgba(251, 191, 36, 0.65);
+  color: var(--text-primary);
+}
+
+.tp-chip.active {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.8);
+  color: #fde68a;
+}
+
+.tp-chip.favors-c9 .tp-chip-badge {
+  color: var(--c9-blue);
+}
+
+.tp-chip.favors-opp .tp-chip-badge {
+  color: var(--opp-coral);
+}
+
+.tp-chip-badge {
+  font-weight: 800;
+  font-size: 9.5px;
+}
+
+.tp-chip-time {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.tp-chip-zone {
+  color: var(--text-muted);
+}
+
+.tp-chip-delta {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fbbf24;
+}

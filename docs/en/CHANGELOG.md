@@ -93,3 +93,12 @@
   - **Map Sniper Reticles & Wall-Occluded Beams**: Clicking any angle card or `Jump Proof ↗` isolates the exact crosshair reticles, wall-occluded sniper sightlines, and time-window pill directly on the Riot minimap.
 - Verified **33/33 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v1.9`) focus:** **Turning Points, Climax Detection & Live Win-Probability Scrubber** — real-time `WP%` sparkline above the timeline, automatic detection of pivotal round swings (`First Blood`, `Trade/Untraded`, `Spike Plant`, `Fake Defuse`, `Clutch Swing`), and 1-click peak-moment jumps.
+
+
+## v1.9 — Turning Points, Climax Detection & Live Win-Probability Scrubber (Audited & Archived)
+- Shipped `src/engine/turningPoints.ts` and `src/engine/turningPoints.test.ts` (**36/36 Vitest PASS**):
+  - **Live Win-Probability Sparkline (`WP%`)**: Logistic win-probability curve driven by alive differential, live HP pool, active loadout value, and post-plant spike timer pressure, rendered directly above the scrubber with click-to-seek support.
+  - **Automatic Climax & Turning-Point Detection (`KEY SWINGS`)**: Surfaces the top 3–5 pivotal swings per round (`FB`, `TRADE/SWING`, `PLANT`, `FAKE` defuse mindgames, `1vX` clutches) with exact timestamps and WP delta; clicking any pill jumps 0.6s pre-roll, pauses, and highlights the turning-point zone (live-verified on Sentinels vs Cloud9 R1: `FB 0:28.4 → PLANT A 0:38.4 → 1v2 1:13.2 → 1v1 1:17.7 → FAKE 1:17.7`).
+  - **Dual-Team Live Field Metrics**: Added live alive count, remaining HP pool, alive loadout `$`, and amber Spike detonation countdown (`◆ A 6.3s`) directly in the match banner.
+- Verified **36/36 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors, 0 overflow**).
+- **Next iteration (`v2.0`) focus:** **Tactical Structure & Battle Analysis Layer** — Crossfire pair arcs (intersecting LOS cones), live site split & lurk-pinning readout, kill distance + trade-chain overlay, and subtle label polish around A-Site Spike badges.

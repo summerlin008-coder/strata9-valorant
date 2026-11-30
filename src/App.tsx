@@ -17,6 +17,12 @@ import { analyzeOperatorProfile, type OperatorFilter } from './engine/operatorPr
 import { parseRealGridSeries } from './engine/realGridParser';
 import { BUILTIN_SERIES } from './engine/sampleData';
 import { analyzeMatchScouting } from './engine/scouting';
+import {
+  computeLiveDualMetrics,
+  computeRoundWinProbCurve,
+  detectTurningPoints,
+  type TurningPoint,
+} from './engine/turningPoints';
 import { analyzeUtilityPlacement, type UtilityFilter } from './engine/utilityIntel';
 import type { GridCatalogItem, GridCatalogResponse, MatchSeries } from './types/telemetry';
 
@@ -127,6 +133,36 @@ export function App() {
     () => analyzeOperatorProfile(activeSeries, operatorFilter),
     [activeSeries, operatorFilter]
   );
+
+  const winProbCurve = useMemo(
+    () => (currentRound ? computeRoundWinProbCurve(currentRound) : []),
+    [currentRound]
+  );
+
+  const turningPoints = useMemo(
+    () =>
+      currentRound
+        ? detectTurningPoints(
+            currentRound,
+            activeSeries.map,
+            activeSeries.c9TeamName,
+            activeSeries.oppTeamName
+          )
+        : [],
+    [currentRound, activeSeries.map, activeSeries.c9TeamName, activeSeries.oppTeamName]
+  );
+
+  const liveMetrics = useMemo(
+    () =>
+      currentRound ? computeLiveDualMetrics(currentRound, currentTime, winProbCurve) : null,
+    [currentRound, currentTime, winProbCurve]
+  );
+
+  const handleJumpTurningPoint = (tp: TurningPoint) => {
+    setCurrentTime(Math.max(0, tp.t - 0.6));
+    setIsPlaying(false);
+    setHighlightedZone(tp.zone);
+  };
 
   // 60fps requestAnimationFrame playback loop
   useEffect(() => {
@@ -537,7 +573,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.8</span>
+              <span className="version-pill">v1.9</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -628,15 +664,32 @@ export function App() {
               <span className="team-name">{activeSeries.c9TeamName}</span>
               <span className="side-badge">{currentRound.c9Side}</span>
               <span className="eco-badge">{currentRound.c9Economy.toUpperCase()}</span>
+              {liveMetrics && (
+                <span className="live-metric-chip mono">
+                  {liveMetrics.c9Alive}↑ · {liveMetrics.c9Hp}HP · ${(liveMetrics.c9Loadout / 1000).toFixed(1)}k
+                </span>
+              )}
             </div>
 
-            <div className="score-center mono">
-              <span className="score-c9">{currentRound.c9ScoreAfter}</span>
-              <span className="score-colon">:</span>
-              <span className="score-opp">{currentRound.oppScoreAfter}</span>
+            <div className="score-center-group">
+              <div className="score-center mono">
+                <span className="score-c9">{currentRound.c9ScoreAfter}</span>
+                <span className="score-colon">:</span>
+                <span className="score-opp">{currentRound.oppScoreAfter}</span>
+              </div>
+              {liveMetrics?.spikePlantedSite && liveMetrics.spikeRemainingSec !== null && (
+                <span className="spike-countdown-pill mono">
+                  ◆ {liveMetrics.spikePlantedSite} {liveMetrics.spikeRemainingSec.toFixed(1)}s
+                </span>
+              )}
             </div>
 
             <div className="team-tag team-opp">
+              {liveMetrics && (
+                <span className="live-metric-chip mono">
+                  ${(liveMetrics.oppLoadout / 1000).toFixed(1)}k · {liveMetrics.oppHp}HP · {liveMetrics.oppAlive}↑
+                </span>
+              )}
               <span className="eco-badge">{currentRound.oppEconomy.toUpperCase()}</span>
               <span className="side-badge">
                 {currentRound.c9Side === 'DEF' ? 'ATK' : 'DEF'}
@@ -682,10 +735,16 @@ export function App() {
             onSelectRound={handleSelectRound}
             currentTime={currentTime}
             onSeek={handleSeek}
+            onJumpTurningPoint={handleJumpTurningPoint}
             isPlaying={isPlaying}
             onTogglePlay={handleTogglePlay}
             speed={speed}
             onChangeSpeed={setSpeed}
+            winProbCurve={winProbCurve}
+            turningPoints={turningPoints}
+            c9Name={activeSeries.c9TeamName}
+            oppName={activeSeries.oppTeamName}
+            lang={lang}
           />
         </section>
 
