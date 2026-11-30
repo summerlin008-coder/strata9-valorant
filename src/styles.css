@@ -2544,3 +2544,190 @@ body,
   font-size: 10px;
   color: var(--text-muted);
 }
+
+
+/* v1.8 Category 1 Operator & Odin Tendency Profiler */
+.rail-tabs-6 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.rail-tabs-6 .rail-tab-btn {
+  padding: 6px 2px;
+  font-size: 10.5px;
+}
+
+.op-win-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.op-kpi-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.op-kpi-box {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+
+.op-kpi-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.op-kpi-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fbbf24;
+  margin-top: 2px;
+}
+
+.op-kpi-pct {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.op-window-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.op-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.op-shift-pill {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.op-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.op-bar-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 56px;
+  align-items: center;
+  gap: 6px;
+}
+
+.op-bar-label {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.op-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.op-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #ff4655);
+}
+
+.op-bar-val {
+  font-size: 10px;
+  text-align: right;
+  color: var(--text-primary);
+}
+
+.op-holders-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.op-holder-pill {
+  font-size: 9.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(9, 13, 22, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: #fde68a;
+}
+
+.op-headline-box {
+  font-size: 11px;
+  line-height: 1.42;
+  color: var(--text-primary);
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.intel-card.selected-op {
+  border-color: rgba(251, 191, 36, 0.8);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
+
+.op-badge-pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.op-weapon-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fbbf24;
+}
+
+.stance-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.stance-aggressive {
+  background: rgba(255, 70, 85, 0.2);
+  color: #fb7185;
+}
+
+.stance-passive {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+
+.op-ratio {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.op-zone-name {
+  color: #fbbf24;
+}

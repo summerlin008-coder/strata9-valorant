@@ -84,3 +84,12 @@
   - **Dynamic Multi-Axis Filtering & Cloud9 Self-Scouting**: Filter by Opponent vs **Self-Scout Cloud9**, Side (`ALL / DEF / ATK`), Time Window (`0–20s / 20–40s / 40s+`), Category, Player, and Specific Ability. Live-verified on Sentinels vs Cloud9 (`Zellsis (Vyse) · Razorvine @ B-Main · 8/12R (67%) · 100% 3D AIM`) and Cloud9 Self-Scout (`Xeppaa (Vyse) · Shear @ Mid-Market · 9/10R (90%)`), with actionable `COUNTER` / `SELF-FIX` recommendations and 1-click `Jump Proof ↗`.
 - Verified **31/31 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v1.8`) focus:** Category 1 Core #2 — **Operator & Odin Tendency Profiler** tracking buy/possession rates, holder shifts, **aggressive forward angles vs passive holds**, and **`0–20s / 20–40s / 40s+`** time-window splits with sniper sightline map overlays.
+
+
+## v1.8 — Category 1 Core #2: Operator & Odin Tendency Profiler (Audited & Archived)
+- Shipped `src/engine/operatorProfiler.ts`, `src/engine/operatorProfiler.test.ts`, and the dedicated **`Op`** right-rail profiler (`Scout | Util | Op | Live | Data | Brief`) matching the official Devpost Category 1 rubric:
+  - **Heavy Weapon Economy & Holder Tracking**: Tracks Operator & Odin round possession rates, primary holders, kills, first bloods, and mid-half possession shifts (live-verified on Sentinels vs Cloud9: `zekken (Jett) · OP · 4R · 4K`, `Zellsis (Vyse) · ODIN · 1R · 0K`, plus Cloud9 Self-Scout 2nd-half Operator rounds).
+  - **Time-Window Aggression Split (`0–20s / 20–40s / 40s+`)**: Classifies aggressive forward angles vs passive site/pixel holds and renders a live aggression bar chart (`0–20s: 69% → 20–40s: 25% → 40s+: 34%`) alongside judge-grade summary callouts and `ANTI-OP` counter recommendations.
+  - **Map Sniper Reticles & Wall-Occluded Beams**: Clicking any angle card or `Jump Proof ↗` isolates the exact crosshair reticles, wall-occluded sniper sightlines, and time-window pill directly on the Riot minimap.
+- Verified **33/33 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v1.9`) focus:** **Turning Points, Climax Detection & Live Win-Probability Scrubber** — real-time `WP%` sparkline above the timeline, automatic detection of pivotal round swings (`First Blood`, `Trade/Untraded`, `Spike Plant`, `Fake Defuse`, `Clutch Swing`), and 1-click peak-moment jumps.

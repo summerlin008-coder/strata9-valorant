@@ -85,3 +85,12 @@
   - **对手侦察 ↔ Cloud9 自检一键切换**：实机验证 Sentinels DEF 放置类习惯（`Zellsis (Vyse) · Razorvine @ B-Main · 8/12R (67%) · 100% 3D AIM`）及 Cloud9 自检防线暴露（`Xeppaa (Vyse) · Shear @ Mid-Market · 9/10R (90%)`），每条卡片均附明确反制/自检修正建议与一键 `Jump Proof ↗`。
 - 全量 **31/31 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
 - **下一轮（v1.8）核心改动**：上线 Category 1 官方核心 #2——**冥驹与重武器倾向画像引擎（Operator & Odin Tendency Profiler）**，按时间窗口（`0–20s / 20–40s / 40s+`）统计持有率、主狙手、转手记录、**前压激进架点 vs 稳健架枪位**分类及地图狙击射线热图。
+
+
+## v1.8 — Category 1 核心 #2：冥驹与奥丁倾向画像引擎（已实机验收存档）
+- 严格对照 Cloud9 × JetBrains Category 1 官方评审示例，新增 `src/engine/operatorProfiler.ts`、`src/engine/operatorProfiler.test.ts` 与右栏 **`Op / 狙击`** 专页（6 标签单行无挤压：`Scout | Util | Op | Live | Data | Brief`）：
+  - **持有率与转手追踪**：统计 Operator / Odin 出镜回合比、主狙手与击杀数、是否发生过队内转手（实机验证 Sentinels：`zekken (Jett) · OP · 4R · 4K` + `Zellsis (Vyse) · ODIN · 1R · 0K`，并支持切换 Cloud9 自检查看 OXY 下半场防守冥驹）；
+  - **分时段前压激进率对比（`0–20s / 20–40s / 40s+`）**：基于真实地图防线纵深自动区分 **前压激进位（AGGRESSIVE）** 与 **深点稳健位（PASSIVE）**，条形图直观呈现 Sentinels 狙位从 `0–20s (69%)` 到 `20–40s (25%)` 的战术回缩节奏；
+  - **地图狙击准星与墙体遮挡射线叠加**：点击任意狙击点位卡片或 `Jump Proof ↗`，画布隔离渲染该点位的准星标记、止于墙体的虚线狙击视野束与分时段占比标牌，并给出针对性 `ANTI-OP` 反狙方案。
+- 全量 **33/33 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
+- **下一轮（v1.9）核心改动**：上线 **关键转折与高潮片段引擎（Turning Points & Live Win-Probability Scrubber）**——为每回合计算实时胜率曲线（`WP%`），自动识别 **首杀破点、换人失衡/秒补枪、单挂绕后打断、下包转折、假拆博弈、残局 1vX 逆转** 等关键高峰时刻，在时间轴上方绘制胜率曲线与可一键直达的转折点标记。

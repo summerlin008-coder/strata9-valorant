@@ -17,6 +17,7 @@ import {
   type WalkabilityMask,
 } from '../engine/losEngine';
 import type { HeatPoint } from '../engine/scouting';
+import type { OperatorAngleCluster, OperatorAnglePoint } from '../engine/operatorProfiler';
 import type { UtilityCastPoint, UtilityCluster } from '../engine/utilityIntel';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import {
@@ -67,6 +68,12 @@ interface TacticalMapCanvasProps {
   utilityOverlay?: {
     points: UtilityCastPoint[];
     clusters: UtilityCluster[];
+    selectedClusterId: string | null;
+  } | null;
+  /** When set (Op Profiler tab active), renders wall-occluded Operator/Odin angle beams & clusters */
+  operatorOverlay?: {
+    points: OperatorAnglePoint[];
+    clusters: OperatorAngleCluster[];
     selectedClusterId: string | null;
   } | null;
   highlightedZone?: string | null;
@@ -498,6 +505,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       lang = 'en',
       heatmaps,
       utilityOverlay,
+      operatorOverlay,
       highlightedZone,
       onPauseForWhiteboard,
       onPinSnapshot,
@@ -864,6 +872,93 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
+      // v1.8 Category 1 Operator & Odin Tendency Angle Overlay
+      if (operatorOverlay && operatorOverlay.points.length > 0) {
+        const walkMaskOp = walkMasksRef.current[mapId] ?? null;
+        const selectedOpCluster = operatorOverlay.selectedClusterId
+          ? operatorOverlay.clusters.find((c) => c.id === operatorOverlay.selectedClusterId) ?? null
+          : null;
+        const opPts = selectedOpCluster
+          ? selectedOpCluster.samples
+          : operatorOverlay.points.slice(0, 60);
+
+        ctx.save();
+        for (const pt of opPts) {
+          const sx = offsetX + pt.x * size;
+          const sy = offsetY + pt.y * size;
+          const isAgg = pt.stance === 'aggressive';
+          const rgb = isAgg ? '255, 70, 85' : '251, 191, 36';
+
+          // Soft sniper presence glow
+          const glowR = selectedOpCluster ? 20 : 14;
+          const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, glowR);
+          grad.addColorStop(0, `rgba(${rgb}, 0.36)`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(sx, sy, glowR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Wall-occluded sniper sightline beam
+          const hit = castSingleLosRay(walkMaskOp, pt.x, pt.y, pt.aimRad, 0.28, []);
+          ctx.strokeStyle = `rgba(${rgb}, ${selectedOpCluster ? 0.72 : 0.38})`;
+          ctx.lineWidth = selectedOpCluster ? 1.5 : 1.0;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(offsetX + hit.x * size, offsetY + hit.y * size);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Crosshair reticle at exact sniper position
+          ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+          ctx.moveTo(sx - 6.5, sy);
+          ctx.lineTo(sx + 6.5, sy);
+          ctx.moveTo(sx, sy - 6.5);
+          ctx.lineTo(sx, sy + 6.5);
+          ctx.stroke();
+        }
+
+        const labeledOpClusters = selectedOpCluster
+          ? [selectedOpCluster]
+          : operatorOverlay.clusters.slice(0, 3);
+        const placedOpPills: Array<{ x: number; y: number; w: number; h: number }> = [];
+        for (const cl of labeledOpClusters) {
+          const mx = offsetX + cl.meanX * size;
+          const my = offsetY + cl.meanY * size;
+          const isAgg = cl.stance === 'aggressive';
+          const tag = `${cl.playerName} · ${cl.weapon === 'Operator' ? 'OP' : 'ODIN'} · ${cl.zone} (0-20s: ${cl.earlyPct0to20}%)`;
+          ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+          const tw = ctx.measureText(tag).width + 12;
+          const th = 17;
+          const bx = Math.max(8, Math.min(width - tw - 8, mx - tw / 2));
+          let by = Math.max(8, my - 24);
+          for (const prev of placedOpPills) {
+            const overlapX = bx < prev.x + prev.w + 4 && bx + tw + 4 > prev.x;
+            const overlapY = Math.abs(by - prev.y) < th + 3;
+            if (overlapX && overlapY) {
+              by = Math.max(8, prev.y - th - 4);
+            }
+          }
+          placedOpPills.push({ x: bx, y: by, w: tw, h: th });
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.94)';
+          ctx.strokeStyle = isAgg ? 'rgba(255, 70, 85, 0.9)' : 'rgba(251, 191, 36, 0.9)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, tw, th, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, bx + 6, by + th / 2);
+        }
+        ctx.restore();
+      }
+
       const activeAbilities = getActiveAbilities(round, currentTime);
       const smokeCenters: { x: number; y: number; dy: number }[] = [];
 
@@ -1141,7 +1236,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, highlightedZone, rulerLine, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();

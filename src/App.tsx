@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { BriefPanel } from './components/BriefPanel';
 import { MatchLibraryModal } from './components/MatchLibraryModal';
+import { OperatorProfilerPanel } from './components/OperatorProfilerPanel';
 import { ScoutingPanel } from './components/ScoutingPanel';
 import { UtilityIntelPanel } from './components/UtilityIntelPanel';
 import {
@@ -12,13 +13,14 @@ import {
 } from './components/TacticalMapCanvas';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { interpolatePlayers, parseGridInput } from './engine/gridParser';
+import { analyzeOperatorProfile, type OperatorFilter } from './engine/operatorProfiler';
 import { parseRealGridSeries } from './engine/realGridParser';
 import { BUILTIN_SERIES } from './engine/sampleData';
 import { analyzeMatchScouting } from './engine/scouting';
 import { analyzeUtilityPlacement, type UtilityFilter } from './engine/utilityIntel';
 import type { GridCatalogItem, GridCatalogResponse, MatchSeries } from './types/telemetry';
 
-type RightTab = 'scout' | 'utility' | 'live' | 'analytics' | 'brief';
+type RightTab = 'scout' | 'utility' | 'operator' | 'live' | 'analytics' | 'brief';
 type Lang = 'en' | 'zh';
 
 interface TimelineEventItem {
@@ -93,6 +95,13 @@ export function App() {
     abilityId: 'ALL',
   });
   const [selectedUtilClusterId, setSelectedUtilClusterId] = useState<string | null>(null);
+  const [operatorFilter, setOperatorFilter] = useState<OperatorFilter>({
+    team: 'OPP',
+    side: 'ALL',
+    weapon: 'all',
+    timeWindow: 'all',
+  });
+  const [selectedOpClusterId, setSelectedOpClusterId] = useState<string | null>(null);
   const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
   const isTourPinRef = useRef(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
@@ -112,6 +121,11 @@ export function App() {
   const utilityIntelReport = useMemo(
     () => analyzeUtilityPlacement(activeSeries, utilityFilter),
     [activeSeries, utilityFilter]
+  );
+
+  const operatorProfileReport = useMemo(
+    () => analyzeOperatorProfile(activeSeries, operatorFilter),
+    [activeSeries, operatorFilter]
   );
 
   // 60fps requestAnimationFrame playback loop
@@ -508,6 +522,7 @@ export function App() {
   const tabLabels: Record<RightTab, string> = {
     scout: lang === 'zh' ? '侦察' : 'Scout',
     utility: lang === 'zh' ? '道具' : 'Util',
+    operator: lang === 'zh' ? '狙击' : 'Op',
     live: lang === 'zh' ? '实时' : 'Live',
     analytics: lang === 'zh' ? '数据' : 'Data',
     brief: lang === 'zh' ? '简报' : 'Brief',
@@ -522,7 +537,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v1.7</span>
+              <span className="version-pill">v1.8</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -647,6 +662,15 @@ export function App() {
                   }
                 : null
             }
+            operatorOverlay={
+              activeTab === 'operator'
+                ? {
+                    points: operatorProfileReport.points,
+                    clusters: operatorProfileReport.clusters,
+                    selectedClusterId: selectedOpClusterId,
+                  }
+                : null
+            }
             highlightedZone={highlightedZone}
             onPauseForWhiteboard={() => setIsPlaying(false)}
             onPinSnapshot={handlePinSnapshot}
@@ -667,8 +691,8 @@ export function App() {
 
         {/* Right Rail: Clean 4-Tab Coach Workbench */}
         <aside className="hud-rail">
-          <div className="rail-tabs rail-tabs-5" role="tablist">
-            {(['scout', 'utility', 'live', 'analytics', 'brief'] as RightTab[]).map((tab) => (
+          <div className="rail-tabs rail-tabs-6" role="tablist">
+            {(['scout', 'utility', 'operator', 'live', 'analytics', 'brief'] as RightTab[]).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -707,6 +731,23 @@ export function App() {
                 setSelectedUtilClusterId(null);
               }}
               onSelectCluster={(cl) => setSelectedUtilClusterId(cl ? cl.id : null)}
+              onJumpToProof={(rn, ts, z) => handleJumpToProof(rn, ts, z)}
+            />
+          )}
+
+          {activeTab === 'operator' && (
+            <OperatorProfilerPanel
+              report={operatorProfileReport}
+              filter={operatorFilter}
+              c9Name={activeSeries.c9TeamName}
+              oppName={activeSeries.oppTeamName}
+              selectedClusterId={selectedOpClusterId}
+              lang={lang}
+              onChangeFilter={(next) => {
+                setOperatorFilter(next);
+                setSelectedOpClusterId(null);
+              }}
+              onSelectCluster={(cl) => setSelectedOpClusterId(cl ? cl.id : null)}
               onJumpToProof={(rn, ts, z) => handleJumpToProof(rn, ts, z)}
             />
           )}
