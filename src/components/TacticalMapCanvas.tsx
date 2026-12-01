@@ -18,6 +18,11 @@ import {
 } from '../engine/losEngine';
 import type { HeatPoint } from '../engine/scouting';
 import type { OperatorAngleCluster, OperatorAnglePoint } from '../engine/operatorProfiler';
+import {
+  analyzeTacticalFrame,
+  annotateKillChains,
+  type TacticalFrameAnalysis,
+} from '../engine/tacticalStructure';
 import type { UtilityCastPoint, UtilityCluster } from '../engine/utilityIntel';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import {
@@ -523,6 +528,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
 
     const [whiteboardOn, setWhiteboardOn] = useState(false);
+    const [tacticsOn, setTacticsOn] = useState(true);
     const [rulerOn, setRulerOn] = useState(false);
     const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
     const rulerDraggingRef = useRef(false);
@@ -1067,14 +1073,18 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.fillStyle = defused ? '#10B981' : '#FBBF24';
         ctx.font = '700 9px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(defused ? 'DEFUSED' : `SPIKE ${planted.site}`, sx, sy - 15);
+        // Place below Spike ring near top of map (e.g. A-Site) so it never touches the phase banner
+        const spikeLabelY = planted.y < 0.24 ? sy + 20 : sy - 15;
+        ctx.fillText(defused ? 'DEFUSED' : `SPIKE ${planted.site}`, sx, spikeLabelY);
         ctx.restore();
       }
 
-      for (const kill of round.kills) {
+      const annotatedKills = annotateKillChains(round);
+      for (const ak of annotatedKills) {
+        const kill = ak.kill;
         const dt = currentTime - kill.t;
-        if (dt < 0 || dt > 4.0) continue;
-        const alpha = Math.max(0, 1 - dt / 4.0);
+        if (dt < 0 || dt > 4.5) continue;
+        const alpha = Math.max(0, 1 - dt / 4.5);
         const kx = offsetX + kill.kx * size;
         const ky = offsetY + kill.ky * size;
         const vx = offsetX + kill.vx * size;
@@ -1083,9 +1093,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.save();
         ctx.strokeStyle =
           kill.killerTeam === 'C9'
-            ? `rgba(0, 174, 239, ${alpha * 0.85})`
-            : `rgba(255, 70, 85, ${alpha * 0.85})`;
-        ctx.lineWidth = 1.6;
+            ? `rgba(0, 174, 239, ${alpha * 0.9})`
+            : `rgba(255, 70, 85, ${alpha * 0.9})`;
+        ctx.lineWidth = 1.8;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(kx, ky);
@@ -1098,8 +1108,39 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             ? `rgba(0, 174, 239, ${alpha})`
             : `rgba(255, 70, 85, ${alpha})`;
         ctx.beginPath();
-        ctx.arc(vx, vy, 3.5, 0, Math.PI * 2);
+        ctx.arc(vx, vy, 3.8, 0, Math.PI * 2);
         ctx.fill();
+
+        // Midpoint duel telemetry pill: distance in meters + TRADED / UNTRADED
+        if (tacticsOn && Math.hypot(vx - kx, vy - ky) > 18) {
+          const mx = (kx + vx) / 2;
+          const my = (ky + vy) / 2;
+          const distStr = kill.distanceMeters ? `${kill.distanceMeters}m · ` : '';
+          const tradeStr =
+            ak.tradeStatus === 'traded'
+              ? `TRADED +${ak.tradedInSec}s`
+              : 'UNTRADED';
+          const pillText = `${distStr}${tradeStr}`;
+          ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
+          const tw = ctx.measureText(pillText).width + 8;
+          ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.9})`;
+          ctx.strokeStyle =
+            ak.tradeStatus === 'traded'
+              ? `rgba(16, 185, 129, ${alpha * 0.85})`
+              : `rgba(245, 158, 11, ${alpha * 0.85})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(mx - tw / 2, my - 7, tw, 14, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle =
+            ak.tradeStatus === 'traded'
+              ? `rgba(52, 211, 153, ${alpha})`
+              : `rgba(251, 191, 36, ${alpha})`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pillText, mx, my);
+        }
         ctx.restore();
       }
 
@@ -1112,6 +1153,109 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const activeSmokes: SmokeOccluder[] = activeAbilities
         .filter((a) => a.event.type === 'smoke')
         .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
+
+      // v2.0 Tactical Structure Layer: Crossfires (犄角), Trade Pairs (补枪组) & Lurker/Anchor Halos
+      if (tacticsOn) {
+        const tact = analyzeTacticalFrame(players, round, mapId, walkMask, activeSmokes);
+
+        // 1. Subtle Trade-Pair spacing tether (<12.5m refrag duos)
+        ctx.save();
+        for (const tp of tact.tradePairs) {
+          ctx.strokeStyle =
+            tp.team === 'C9' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(251, 113, 133, 0.22)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(offsetX + tp.ax * size, offsetY + tp.ay * size);
+          ctx.lineTo(offsetX + tp.bx * size, offsetY + tp.by * size);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Geometric Crossfire Killboxes (犄角交叉火力)
+        ctx.save();
+        for (const cf of tact.crossfires) {
+          const ax = offsetX + cf.ax * size;
+          const ay = offsetY + cf.ay * size;
+          const bx = offsetX + cf.bx * size;
+          const by = offsetY + cf.by * size;
+          const fx = offsetX + cf.focalX * size;
+          const fy = offsetY + cf.focalY * size;
+          const rgb = cf.team === 'C9' ? '0, 174, 239' : '255, 70, 85';
+
+          ctx.fillStyle = `rgba(${rgb}, 0.08)`;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(fx, fy);
+          ctx.lineTo(bx, by);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = `rgba(${rgb}, 0.62)`;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(fx, fy);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Focal crossfire X marker + angle
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
+          ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#F8FAFC';
+          ctx.font = '800 7.5px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${cf.angleDeg}°`, fx, fy + 0.5);
+        }
+        ctx.restore();
+
+        // 3. Isolated Lurker / Solo Anchor Rings
+        ctx.save();
+        for (const u of tact.isolatedUnits) {
+          const ux = offsetX + u.x * size;
+          const uy = offsetY + u.y * size;
+          const ringColor = u.roleKind === 'lurk' ? 'rgba(192, 132, 252, 0.78)' : 'rgba(251, 191, 36, 0.78)';
+          ctx.strokeStyle = ringColor;
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(ux, uy, Math.max(15, size * 0.03), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const badge =
+            u.roleKind === 'lurk'
+              ? lang === 'zh'
+                ? '单挂牵制'
+                : 'LURK'
+              : lang === 'zh'
+                ? '孤点钉守'
+                : 'ANCHOR';
+          ctx.font = '800 8px Inter, system-ui, sans-serif';
+          const tw = ctx.measureText(badge).width + 8;
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+          ctx.strokeStyle = ringColor;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.roundRect(ux - tw / 2, uy - 27, tw, 13, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = u.roleKind === 'lurk' ? '#E9D5FF' : '#FDE68A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badge, ux, uy - 20.5);
+        }
+        ctx.restore();
+      }
 
       for (const p of deadPlayers) {
         drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
@@ -1236,7 +1380,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();
@@ -1351,6 +1495,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     duels: lang === 'zh' ? '首杀热力' : 'Duels',
     default: lang === 'zh' ? '30s 默认站位' : '30s Default',
     utility: lang === 'zh' ? '道具分布' : 'Utility',
+    tactics: lang === 'zh' ? '战术层' : 'Tactics',
     ruler: lang === 'zh' ? '测距标尺' : 'Ruler',
     whiteboard: lang === 'zh' ? '战术白板' : 'Whiteboard',
     arrow: lang === 'zh' ? '箭头' : 'Arrow',
@@ -1415,6 +1560,16 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     round.phases?.[round.phases.length - 1];
   const playbookTag = lang === 'zh' ? round.playbookTagZh : round.playbookTagEn;
   const phaseLabel = activePhase ? (lang === 'zh' ? activePhase.labelZh : activePhase.labelEn) : null;
+  const liveSmokesForTactics: SmokeOccluder[] = getActiveAbilities(round, currentTime)
+    .filter((a) => a.event.type === 'smoke')
+    .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
+  const liveTactics: TacticalFrameAnalysis = analyzeTacticalFrame(
+    interpolatePlayers(round, currentTime),
+    round,
+    mapId,
+    walkMasksRef.current[mapId] ?? null,
+    liveSmokesForTactics
+  );
   const phaseCodeClass: Record<TacticalPhaseCode, string> = {
     DEFAULT: 'phase-default',
     CONTROL: 'phase-control',
@@ -1451,6 +1606,19 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           </button>
 
           <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className={`stage-btn ${tacticsOn ? 'active-emerald' : ''}`}
+            onClick={() => setTacticsOn((v) => !v)}
+            title={
+              lang === 'zh'
+                ? '显示交叉火力犄角、补枪双人距、单挂牵制与补枪链'
+                : 'Show Crossfire angles, Trade pairs, Lurker/Anchor pinning & Kill Trade chains'
+            }
+          >
+            {labels.tactics}
+          </button>
 
           <button
             type="button"
@@ -1643,6 +1811,24 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           </div>
         )}
       </div>
+
+      {/* v2.0 Live Tactical Structure & Reasoning Bar (explains WHY this frame is strategy, not a brawl) */}
+      {tacticsOn && (
+        <div className="tactical-reasoning-bar">
+          <span className="tact-form-pill mono">
+            ATK {liveTactics.atkFormation} · DEF {liveTactics.defFormation}
+          </span>
+          {liveTactics.crossfires.length > 0 && (
+            <span className="tact-xfire-pill mono">
+              ✕ {liveTactics.crossfires.length}{' '}
+              {lang === 'zh' ? '组犄角交叉' : 'Crossfire'}
+            </span>
+          )}
+          <span className="tact-reasoning-text">
+            {lang === 'zh' ? liveTactics.reasoningZh : liveTactics.reasoningEn}
+          </span>
+        </div>
+      )}
 
       {/* Compact Tactical Legend Strip (docked slim 24px row, never covering map) */}
       <div className="tactical-legend-strip">

@@ -102,3 +102,13 @@
   - **Dual-Team Live Field Metrics**: Added live alive count, remaining HP pool, alive loadout `$`, and amber Spike detonation countdown (`◆ A 6.3s`) directly in the match banner.
 - Verified **36/36 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors, 0 overflow**).
 - **Next iteration (`v2.0`) focus:** **Tactical Structure & Battle Analysis Layer** — Crossfire pair arcs (intersecting LOS cones), live site split & lurk-pinning readout, kill distance + trade-chain overlay, and subtle label polish around A-Site Spike badges.
+
+
+## v2.0 — Tactical Structure & Battle Analysis Layer (Audited & Archived · Round 1/10)
+- Shipped `src/engine/tacticalStructure.ts` and `src/engine/tacticalStructure.test.ts` (**39/39 Vitest PASS**) to surface real VALORANT macro/micro tactics directly on the 2D board:
+  - **Geometric Crossfire Pairs**: Computes wall- & smoke-occluded sightline intersections (`32°–148°`) between teammates and renders translucent crossfire killbox triangles with exact focal angle badges.
+  - **Trade-Pair Spacing & Kill Trade Chains**: Connects refrag-ready duos (`<= 12.5m`) and annotates active kill sightlines with exact duel meters plus `TRADED +Xs` / `UNTRADED` refrag discipline pills (live-verified `35.7m · TRADED +0.8s`).
+  - **Lurk Pinning & Solo Anchor Halos**: Highlights isolated flank lurkers (`LURK`) and solo site anchors (`ANCHOR`, `>= 25m` separation) with non-overlapping top-anchored badges.
+  - **Live Tactical Reasoning Ribbon**: Docked strip showing real-time lane formations (`ATK 0-2-2 · DEF 1-2-2`), active crossfires, local overloads with exact Knife rotate ETA, and lurk-split distance, plus fixed `SPIKE A` badge placement near top-edge plants.
+- Verified **39/39 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.1` · Round 2/10) focus:** **Coach Fog-of-War POV (`ALL / C9 POV / OPP POV`)** with ghostly Last-Known-Position (`LKP ?`) ghosts for unspotted enemies, plus **Live Team Utility Resource Budget & Per-Player Utility Pips**.

@@ -2871,3 +2871,48 @@ body,
   font-weight: 700;
   color: #fbbf24;
 }
+
+
+/* v2.0 Live Tactical Structure & Reasoning Ribbon */
+.tactical-reasoning-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  background: rgba(11, 17, 32, 0.92);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 7px;
+  font-size: 10.5px;
+  min-width: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tact-form-pill {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.tact-xfire-pill {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.tact-reasoning-text {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
