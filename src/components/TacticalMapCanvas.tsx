@@ -63,6 +63,7 @@ export interface TacticalMapCanvasHandle {
   setHeatmaps: (next: Record<HeatmapLayer, boolean>) => void;
   setWhiteboard: (on: boolean, shapes?: DrawShape[]) => void;
   pinSnapshot: () => void;
+  captureSnapshotDataUrl: () => string | null;
 }
 
 interface TacticalMapCanvasProps {
@@ -90,6 +91,7 @@ interface TacticalMapCanvasProps {
   highlightedZone?: string | null;
   onPauseForWhiteboard?: () => void;
   onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
+  onRequestBookmark?: () => void;
 }
 
 const TEAM_COLORS = {
@@ -520,6 +522,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       highlightedZone,
       onPauseForWhiteboard,
       onPinSnapshot,
+      onRequestBookmark,
     },
     ref
   ) {
@@ -1665,20 +1668,26 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   const handleUndo = () => setShapes((prev) => prev.slice(0, -1));
   const handleClear = () => setShapes([]);
 
-  const handlePinToBrief = useCallback(() => {
+  const captureSnapshotDataUrl = useCallback((): string | null => {
     const base = canvasRef.current;
     const overlay = wbCanvasRef.current;
-    if (!base || !overlay || !onPinSnapshot) return;
+    if (!base || !overlay) return null;
 
     const merged = document.createElement('canvas');
     merged.width = base.width;
     merged.height = base.height;
     const mctx = merged.getContext('2d');
-    if (!mctx) return;
+    if (!mctx) return null;
 
     mctx.drawImage(base, 0, 0);
     mctx.drawImage(overlay, 0, 0);
-    const dataUrl = merged.toDataURL('image/png');
+    return merged.toDataURL('image/png');
+  }, []);
+
+  const handlePinToBrief = useCallback(() => {
+    if (!onPinSnapshot) return;
+    const dataUrl = captureSnapshotDataUrl();
+    if (!dataUrl) return;
 
     onPinSnapshot({
       id: `snap-${Date.now()}`,
@@ -1691,7 +1700,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
     setPinFeedback(true);
     setTimeout(() => setPinFeedback(false), 1600);
-  }, [currentTime, mapId, onPinSnapshot, round.roundNumber]);
+  }, [captureSnapshotDataUrl, currentTime, mapId, onPinSnapshot, round.roundNumber]);
 
   useImperativeHandle(
     ref,
@@ -1704,8 +1713,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         }
       },
       pinSnapshot: () => handlePinToBrief(),
+      captureSnapshotDataUrl: () => captureSnapshotDataUrl(),
     }),
-    [handlePinToBrief]
+    [handlePinToBrief, captureSnapshotDataUrl]
   );
 
   const labels = {
@@ -1922,6 +1932,21 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           >
             {labels.whiteboard}
           </button>
+
+          {onRequestBookmark && (
+            <button
+              type="button"
+              className="stage-btn bookmark-trigger-btn"
+              onClick={onRequestBookmark}
+              title={
+                lang === 'zh'
+                  ? '暂停并在当前毫秒添加主教练复盘打点（快捷键 B）'
+                  : 'Interrupt playback and drop a timestamped Coach Bookmark (Hotkey B)'
+              }
+            >
+              {lang === 'zh' ? '+ 复盘打点' : '+ Mark (B)'}
+            </button>
+          )}
         </div>
 
         {rulerOn && !whiteboardOn && (

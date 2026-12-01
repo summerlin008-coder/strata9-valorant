@@ -265,3 +265,22 @@ export interface ActiveAbilityState {
   /** Normalized progress in [0, 1] */
   progress: number;
 }
+
+export type CoachBookmarkTag =
+  | 'over-rotation'
+  | 'crossfire'
+  | 'lurk-value'
+  | 'op-punish'
+  | 'spacing'
+  | 'post-plant';
+
+export interface CoachBookmark {
+  id: string;
+  roundNumber: number;
+  timeSec: number;
+  tag: CoachBookmarkTag;
+  note: string;
+  scoreLabel: string;
+  wpPct: number;
+  snapshotDataUrl?: string;
+}

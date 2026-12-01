@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
-import { BriefPanel } from './components/BriefPanel';
+import { BOOKMARK_TAG_META, BriefPanel } from './components/BriefPanel';
 import { MatchLibraryModal } from './components/MatchLibraryModal';
 import { OperatorProfilerPanel } from './components/OperatorProfilerPanel';
 import { ScoutingPanel } from './components/ScoutingPanel';
@@ -25,7 +25,13 @@ import {
   type TurningPoint,
 } from './engine/turningPoints';
 import { analyzeUtilityPlacement, type UtilityFilter } from './engine/utilityIntel';
-import type { GridCatalogItem, GridCatalogResponse, MatchSeries } from './types/telemetry';
+import type {
+  CoachBookmark,
+  CoachBookmarkTag,
+  GridCatalogItem,
+  GridCatalogResponse,
+  MatchSeries,
+} from './types/telemetry';
 
 type RightTab = 'scout' | 'utility' | 'operator' | 'live' | 'analytics' | 'brief';
 type Lang = 'en' | 'zh';
@@ -110,6 +116,10 @@ export function App() {
   });
   const [selectedOpClusterId, setSelectedOpClusterId] = useState<string | null>(null);
   const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
+  const [bookmarks, setBookmarks] = useState<CoachBookmark[]>([]);
+  const [bookmarkComposerOpen, setBookmarkComposerOpen] = useState(false);
+  const [bookmarkTag, setBookmarkTag] = useState<CoachBookmarkTag>('over-rotation');
+  const [bookmarkNote, setBookmarkNote] = useState('');
   const isTourPinRef = useRef(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
 
@@ -192,17 +202,58 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, speed, currentRound]);
 
-  // Spacebar play/pause shortcut
+  const handleOpenBookmarkComposer = useCallback(() => {
+    setIsPlaying(false);
+    setBookmarkComposerOpen(true);
+  }, []);
+
+  const handleSaveBookmark = () => {
+    if (!currentRound) return;
+    const snapUrl = mapCanvasRef.current?.captureSnapshotDataUrl() ?? undefined;
+    const nextBm: CoachBookmark = {
+      id: `bm-${Date.now()}`,
+      roundNumber: currentRound.roundNumber,
+      timeSec: +currentTime.toFixed(1),
+      tag: bookmarkTag,
+      note: bookmarkNote.trim(),
+      scoreLabel: `${activeSeries.c9TeamName} ${currentRound.c9ScoreAfter}:${currentRound.oppScoreAfter} ${activeSeries.oppTeamName}`,
+      wpPct: liveMetrics?.c9WpPct ?? 50,
+      snapshotDataUrl: snapUrl,
+    };
+    setBookmarks((prev) => [nextBm, ...prev]);
+    setBookmarkNote('');
+    setBookmarkComposerOpen(false);
+    setActiveTab('brief');
+  };
+
+  const handleJumpToBookmark = (bm: CoachBookmark) => {
+    const idx = rounds.findIndex((r) => r.roundNumber === bm.roundNumber);
+    if (idx >= 0) setSelectedRoundIndex(idx);
+    setCurrentTime(bm.timeSec);
+    setIsPlaying(false);
+  };
+
+  // Spacebar play/pause & B bookmark shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && e.target === document.body) {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (isTyping) return;
+      if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        handleOpenBookmarkComposer();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [handleOpenBookmarkComposer]);
 
   const stopTour = () => {
     tourTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -594,7 +645,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.3</span>
+              <span className="version-pill">v2.4</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -748,7 +799,54 @@ export function App() {
             highlightedZone={highlightedZone}
             onPauseForWhiteboard={() => setIsPlaying(false)}
             onPinSnapshot={handlePinSnapshot}
+            onRequestBookmark={handleOpenBookmarkComposer}
           />
+
+          {bookmarkComposerOpen && (
+            <div className="bookmark-composer-bar">
+              <span className="mono bm-comp-ts">
+                R{currentRound.roundNumber} · {formatSec(currentTime)}
+              </span>
+              <div className="bm-tag-group">
+                {(Object.keys(BOOKMARK_TAG_META) as CoachBookmarkTag[]).map((tk) => (
+                  <button
+                    key={tk}
+                    type="button"
+                    className={`bm-pick-chip ${BOOKMARK_TAG_META[tk].colorClass} ${bookmarkTag === tk ? 'active' : ''}`}
+                    onClick={() => setBookmarkTag(tk)}
+                  >
+                    {lang === 'zh' ? BOOKMARK_TAG_META[tk].zh : BOOKMARK_TAG_META[tk].en}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                className="bm-note-input"
+                value={bookmarkNote}
+                onChange={(e) => setBookmarkNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveBookmark();
+                  if (e.key === 'Escape') setBookmarkComposerOpen(false);
+                }}
+                placeholder={
+                  lang === 'zh'
+                    ? '输入复盘批注（回车保存并附当前画面快照）…'
+                    : 'Coach note (Enter to save with frame snapshot)…'
+                }
+                autoFocus
+              />
+              <button type="button" className="bm-save-btn" onClick={handleSaveBookmark}>
+                {lang === 'zh' ? '保存打点' : 'Save'}
+              </button>
+              <button
+                type="button"
+                className="bm-cancel-btn"
+                onClick={() => setBookmarkComposerOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           <TimelineScrubber
             rounds={rounds}
@@ -782,8 +880,10 @@ export function App() {
                 onClick={() => setActiveTab(tab)}
               >
                 {tabLabels[tab]}
-                {tab === 'brief' && pinnedSnapshots.length > 0 && (
-                  <span className="tab-count-pill">{pinnedSnapshots.length}</span>
+                {tab === 'brief' && pinnedSnapshots.length + bookmarks.length > 0 && (
+                  <span className="tab-count-pill">
+                    {pinnedSnapshots.length + bookmarks.length}
+                  </span>
                 )}
               </button>
             ))}
@@ -976,7 +1076,12 @@ export function App() {
               rules={scoutingReport.rules}
               siteSplits={scoutingReport.siteSplits}
               snapshots={pinnedSnapshots}
+              bookmarks={bookmarks}
               onRemoveSnapshot={handleRemoveSnapshot}
+              onRemoveBookmark={(id) =>
+                setBookmarks((prev) => prev.filter((b) => b.id !== id))
+              }
+              onJumpToBookmark={handleJumpToBookmark}
               lang={lang}
             />
           )}

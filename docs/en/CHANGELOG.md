@@ -137,3 +137,10 @@
 - Immediately resolved visual audit findings by rendering `+1 ULT` capture pings in the foreground above player tokens and matching swatch dimensions.
 - Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.4` · Round 5/10) focus:** **Head-Coach Live Review Film Room** — instant interrupt-and-bookmark (`B` hotkey / toolbar button), tactical tags (`Over-Rotation`, `Crossfire Broken`, `Lurk Value`, `Op Punish`, `Spacing Error`, `Post-Plant`), auto-attached frame snapshot, 1-click seek-back, and Markdown Coaching Dossier export.
+
+
+## v2.4 — Head-Coach Interrupt Bookmarks, Film-Room Reel & Markdown Dossier Export (Audited & Archived · Round 5/10)
+- Completed the live Head-Coach Film-Room review loop: press **`B`** or click **`+ Mark (B)`** at any millisecond to pause playback, open the inline Bookmark Composer with 6 tactical tags (`Over-Rotation`, `Crossfire`, `Lurk Value`, `Op Punish`, `Spacing / Trade`, `Post-Plant`), and save a timestamped coaching note with an auto-captured composite frame thumbnail.
+- Upgraded `BriefPanel.tsx` into **`COACH BRIEF & FILM REEL`** featuring 1-click **`Jump Frame ↗`** bookmark playback and **`Export .md`** full Match Dossier download; fixed `Export .md` right-edge padding inside the 340px sidebar and live-verified `v2.3`'s foreground `◆ +1 ULT · neT` capture badge.
+- Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.5` · Round 6/10) focus:** **Multi-Match Cross-Series Aggregation & 5Hz Game Changers Suite** — combine multiple official GRID games on the same map/team into a unified multi-series sample (`e.g. 43–44 rounds across 2 series`) so `Scout`, `Util`, and `Op` deliver true pro-grade sample sizes.
