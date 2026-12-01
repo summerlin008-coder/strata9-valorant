@@ -27,6 +27,7 @@ import {
   annotateKillChains,
   type TacticalFrameAnalysis,
 } from '../engine/tacticalStructure';
+import { computeTerritoryField } from '../engine/territoryEngine';
 import type { UtilityCastPoint, UtilityCluster } from '../engine/utilityIntel';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
 import {
@@ -533,8 +534,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
     const [whiteboardOn, setWhiteboardOn] = useState(false);
     const [tacticsOn, setTacticsOn] = useState(true);
+    const [territoryOn, setTerritoryOn] = useState(true);
     const [povMode, setPovMode] = useState<PovMode>('ALL');
     const [rulerOn, setRulerOn] = useState(false);
+    const territoryCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
     const rulerDraggingRef = useRef(false);
     const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
@@ -696,6 +699,55 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         }
         ctx.drawImage(mapImg, offsetX, offsetY, size, size);
         ctx.restore();
+      }
+
+      // v2.2 Live Walkable-Corridor Territory Control Wash (C9 Cyan vs OPP Coral vs Contested Amber)
+      if (territoryOn && walkMasksRef.current[mapId]) {
+        const playersForTerr = interpolatePlayers(round, currentTime);
+        const abilsForTerr = getActiveAbilities(round, currentTime);
+        const field = computeTerritoryField(
+          playersForTerr,
+          abilsForTerr,
+          walkMasksRef.current[mapId]!,
+          64
+        );
+        if (!territoryCanvasRef.current && typeof document !== 'undefined') {
+          const c = document.createElement('canvas');
+          c.width = 64;
+          c.height = 64;
+          territoryCanvasRef.current = c;
+        }
+        const tCanvas = territoryCanvasRef.current;
+        const tCtx = tCanvas?.getContext('2d');
+        if (tCanvas && tCtx) {
+          const imgData = tCtx.createImageData(64, 64);
+          const d = imgData.data;
+          for (let i = 0; i < field.cells.length; i++) {
+            const v = field.cells[i];
+            const idx = i * 4;
+            if (v === 1) {
+              d[idx] = 0;
+              d[idx + 1] = 174;
+              d[idx + 2] = 239;
+              d[idx + 3] = 54;
+            } else if (v === -1) {
+              d[idx] = 255;
+              d[idx + 1] = 70;
+              d[idx + 2] = 85;
+              d[idx + 3] = 52;
+            } else if (v === 2) {
+              d[idx] = 251;
+              d[idx + 1] = 191;
+              d[idx + 2] = 36;
+              d[idx + 3] = 58;
+            }
+          }
+          tCtx.putImageData(imgData, 0, 0);
+          ctx.save();
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(tCanvas, offsetX, offsetY, size, size);
+          ctx.restore();
+        }
       }
 
       // Subtle bright site-letter badges (A, B, C) at official site (u, v)
@@ -1465,7 +1517,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, povMode, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, territoryOn, povMode, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();
@@ -1580,6 +1632,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     duels: lang === 'zh' ? '首杀热力' : 'Duels',
     default: lang === 'zh' ? '30s 默认站位' : '30s Default',
     utility: lang === 'zh' ? '道具分布' : 'Utility',
+    territory: lang === 'zh' ? '控图权' : 'Territory',
     tactics: lang === 'zh' ? '战术层' : 'Tactics',
     ruler: lang === 'zh' ? '测距标尺' : 'Ruler',
     whiteboard: lang === 'zh' ? '战术白板' : 'Whiteboard',
@@ -1655,6 +1708,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     walkMasksRef.current[mapId] ?? null,
     liveSmokesForTactics
   );
+  const liveTerritory = territoryOn
+    ? computeTerritoryField(
+        interpolatePlayers(round, currentTime),
+        getActiveAbilities(round, currentTime),
+        walkMasksRef.current[mapId] ?? null,
+        48
+      )
+    : null;
   const livePovReport = computePovVisibility(
     interpolatePlayers(round, currentTime),
     round,
@@ -1734,6 +1795,19 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           </div>
 
           <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className={`stage-btn ${territoryOn ? 'active-c9' : ''}`}
+            onClick={() => setTerritoryOn((v) => !v)}
+            title={
+              lang === 'zh'
+                ? '在地图通道内实时渲染双方空间控图权与交锋前线'
+                : 'Render live corridor-masked Territory Control & Contested Frontlines'
+            }
+          >
+            {labels.territory}
+          </button>
 
           <button
             type="button"
@@ -1950,9 +2024,16 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         )}
       </div>
 
-      {/* v2.0 Live Tactical Structure & Reasoning Bar (explains WHY this frame is strategy, not a brawl) */}
-      {tacticsOn && (
+      {/* v2.0 + v2.2 Live Tactical Structure, Territory & Reasoning Bar */}
+      {(tacticsOn || territoryOn) && (
         <div className="tactical-reasoning-bar">
+          {liveTerritory && (
+            <span className="tact-terr-pill mono">
+              <span className="terr-c9">C9 {liveTerritory.c9Pct}%</span>
+              <span className="terr-sep">/</span>
+              <span className="terr-opp">OPP {liveTerritory.oppPct}%</span>
+            </span>
+          )}
           <span className="tact-form-pill mono">
             ATK {liveTactics.atkFormation} · DEF {liveTactics.defFormation}
           </span>

@@ -3055,3 +3055,30 @@ body,
   text-align: right;
   white-space: nowrap;
 }
+
+
+/* v2.2 Territory Ownership Pill */
+.tact-terr-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(9, 13, 22, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.terr-c9 {
+  color: var(--c9-blue);
+}
+
+.terr-opp {
+  color: #fb7185;
+}
+
+.terr-sep {
+  color: var(--text-muted);
+}

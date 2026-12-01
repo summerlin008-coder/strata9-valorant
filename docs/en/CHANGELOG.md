@@ -121,3 +121,11 @@
 - Resolved audit nits immediately: widened team column to prevent `Sentinels` truncation, eliminated unspotted `LURK` halo leakage in team POV, and clamped top-edge `ANCHOR` pills safely inside canvas bounds.
 - Verified **42/42 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.2` · Round 3/10) focus:** **Live Territory Control & Chokepoint Ownership Wash** — real-time walkable-corridor space ownership (`C9 %` vs `Contested %` vs `OPP %`) rendered directly inside the official Riot map geometry.
+
+
+## v2.2 — Live Walkable-Corridor Territory Control & Contested Frontlines (Audited & Archived · Round 3/10)
+- Shipped `src/engine/territoryEngine.ts` and `src/engine/territoryEngine.test.ts` (**44/44 Vitest PASS**):
+  - Computes real-time spatial ownership across a `64×64` corridor-masked grid combining player proximity, forward aim-vector bonus, and active denial utility into **C9 Cyan**, **OPP Coral**, and **Contested Amber** frontlines with zero wall-bleed.
+  - Added the **`Territory`** toggle in the docked toolbar and live **`C9 XX% / OPP YY%`** ownership pill in the Tactical Reasoning Ribbon (live-verified R8 `0:15.0`: `C9 44% / OPP 40%` with Market & B-Main choke glowing amber contested).
+- Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.3` · Round 4/10) focus:** **Broadcast War-Room Map Visual Redesign & Label De-Clutter Pass** — crisp architectural wall-edge contour glow, hatched Site Plant boundaries, live Ultimate Orb resource markers (showing contested vs captured state), `Contested` legend swatch, and sharper nameplate anti-collision.
