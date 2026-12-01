@@ -3983,3 +3983,39 @@ body,
   margin-left: 3px;
   vertical-align: middle;
 }
+
+
+/* v3.4 Broadcast Director Tour Interactive Controls */
+.tour-narrator-pill {
+  pointer-events: auto;
+}
+
+.tour-step-btn {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 174, 239, 0.45);
+  background: rgba(0, 174, 239, 0.16);
+  color: #38bdf8;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tour-step-btn:hover {
+  background: rgba(0, 174, 239, 0.28);
+}
+
+.tour-close-x {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.tour-close-x:hover {
+  color: var(--text-primary);
+}

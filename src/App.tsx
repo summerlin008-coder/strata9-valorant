@@ -49,28 +49,28 @@ interface TimelineEventItem {
 
 const TOUR_CAPTIONS: Record<number, { en: string; zh: string }> = {
   1: {
-    en: '1/6 · Live Tactical War Room — Territory Control, Crossfire Pairs & Live Win Probability',
-    zh: '1/6 · 实时战术战情室 — 控图权热力、交叉火力几何与实时胜率曲线',
+    en: '1/6 · Clean Broadcast Film — Role Badges, Live Story & First Blood FX',
+    zh: '1/6 · 清爽转播实况 — 四大角色徽章、白话解说条与首杀曳光特效',
   },
   2: {
-    en: '2/6 · Coach Fog-of-War (OPP POV) — Information Asymmetry & Last-Known Ghost (LKP)',
-    zh: '2/6 · 主教练战争迷雾（对手视角）— 视野遮挡信息不对称与最后已知残影',
+    en: '2/6 · Player Spotlight — 15s Golden Trail & Role Telemetry Card',
+    zh: '2/6 · 单人聚焦追踪 — 15 秒金色行动轨迹与角色专属战情卡',
   },
   3: {
-    en: '3/6 · Category 1 Utility Intel — Placeable Setups & 3D Aim-Ray Landing Projections',
-    zh: '3/6 · Category 1 道具侦察 — 哨位部署点位与 3D 瞄准射线落点推演',
+    en: '3/6 · Tactical War Room + OPP POV Fog-of-War — Territory, Crossfires & LKP Ghosts',
+    zh: '3/6 · 战术解构 + 对手战争迷雾 — 控图热力、交叉火力与最后已知残影',
   },
   4: {
-    en: '4/6 · Category 1 Operator & Odin Profiler — 0–20s / 20–40s / 40s+ Aggressive vs Passive',
-    zh: '4/6 · Category 1 狙击与奥丁画像 — 0–20s / 20–40s / 40s+ 激进与稳健拆解',
+    en: '4/6 · Category 1 Utility Intel — Placeables-First & 3D Aim-Ray Landing Projections',
+    zh: '4/6 · Category 1 道具侦察 — 哨位部署物优先与 3D 瞄准射线落点推演',
   },
   5: {
-    en: '5/6 · Same-Frame Coach Whiteboard — Counter-Arrow & Smoke pinned to Film-Room Brief',
-    zh: '5/6 · 同帧战术白板 — 绘制反制箭头与封烟并自动钉选至复盘简报',
+    en: '5/6 · Category 1 Operator & Odin Profiler — 0–20s / 20–40s / 40s+ Sniper Beams',
+    zh: '5/6 · Category 1 狙击与奥丁画像 — 三时间窗激进/稳健拆解与狙击射线',
   },
   6: {
-    en: '6/6 · Match Analytics & Exportable Coaching Dossier — Site Splits, Economy & Timing',
-    zh: '6/6 · 数据总览与可导出复盘简报 — 包点占比、经济胜率与道具时序',
+    en: '6/6 · Same-Frame Coach Whiteboard + Film-Room Brief — Pin Counter-Play & Export .md',
+    zh: '6/6 · 同帧战术白板与复盘简报 — 画反制方案、自动钉选快照并导出 .md',
   },
 };
 
@@ -387,100 +387,136 @@ export function App() {
     };
   }, []);
 
+  const applyTourBeat = useCallback(
+    (step: number) => {
+      const series = activeSeries;
+      const dramaIdx =
+        topClimaxRoundIndex !== null
+          ? topClimaxRoundIndex
+          : Math.min(series.rounds.length - 1, Math.max(0, Math.min(2, series.rounds.length - 1)));
+      const dramaRound = series.rounds[dramaIdx] ?? series.rounds[0];
+      const fbKill = dramaRound?.kills.find((k) => k.firstBlood) ?? dramaRound?.kills[0];
+      const fbStartT = fbKill ? Math.max(0, +(fbKill.t - 1.3).toFixed(1)) : 8;
+      const peakT = fbKill ? Math.min(dramaRound.durationSec - 2, +(fbKill.t + 0.4).toFixed(1)) : 16;
+
+      // Pick the Operator holder or first Duelist for Beat 2 Spotlight
+      const samplePlayers = dramaRound ? interpolatePlayers(dramaRound, peakT) : [];
+      const spotlightTarget =
+        samplePlayers.find((p) => p.alive && (p.hasOperator || p.weapon === 'Operator')) ??
+        samplePlayers.find((p) => p.alive && p.role === 'Duelist') ??
+        samplePlayers.find((p) => p.alive) ??
+        null;
+
+      const demoShapes: DrawShape[] = [
+        {
+          tool: 'arrow',
+          color: '#00AEEF',
+          points: [
+            { x: 0.375, y: 0.315 },
+            { x: 0.245, y: 0.445 },
+          ],
+        },
+        {
+          tool: 'smoke',
+          color: '#10B981',
+          points: [
+            { x: 0.25, y: 0.46 },
+            { x: 0.295, y: 0.46 },
+          ],
+        },
+      ];
+
+      setTourStep(step);
+      if (step === 1) {
+        setSelectedRoundIndex(dramaIdx);
+        setCurrentTime(fbStartT);
+        setSpeed(1);
+        setIsPlaying(true);
+        setHighlightedZone(null);
+        setActiveRuleId(null);
+        setFocusedPlayerId(null);
+        const sid = series.id;
+        setSnapshotsBySeries((prev) => ({
+          ...prev,
+          [sid]: (prev[sid] ?? []).filter((s) => !s.id.startsWith('tour-')),
+        }));
+        setActiveTab('live');
+        mapCanvasRef.current?.setPovMode('ALL');
+        mapCanvasRef.current?.setOverlays({ territory: false, tactics: false });
+        mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: false });
+        mapCanvasRef.current?.setWhiteboard(false, []);
+      } else if (step === 2) {
+        setCurrentTime(peakT);
+        setIsPlaying(false);
+        setFocusedPlayerId(spotlightTarget ? spotlightTarget.id : null);
+        setActiveTab('live');
+        mapCanvasRef.current?.setPovMode('ALL');
+        mapCanvasRef.current?.setOverlays({ territory: false, tactics: false });
+      } else if (step === 3) {
+        setFocusedPlayerId(null);
+        setIsPlaying(false);
+        mapCanvasRef.current?.setOverlays({ territory: true, tactics: true });
+        mapCanvasRef.current?.setPovMode('OPP');
+        setActiveTab('live');
+      } else if (step === 4) {
+        setFocusedPlayerId(null);
+        mapCanvasRef.current?.setPovMode('ALL');
+        mapCanvasRef.current?.setOverlays({ territory: false, tactics: false });
+        setUtilityFilter((prev) => ({ ...prev, side: 'ALL', category: 'placeable', timeWindow: 'all' }));
+        setActiveTab('utility');
+      } else if (step === 5) {
+        setOperatorFilter((prev) => ({ ...prev, side: 'ALL', weapon: 'all', timeWindow: 'all' }));
+        setActiveTab('operator');
+      } else if (step === 6) {
+        setActiveTab('brief');
+        mapCanvasRef.current?.setWhiteboard(true, demoShapes);
+        window.setTimeout(() => {
+          isTourPinRef.current = true;
+          mapCanvasRef.current?.pinSnapshot();
+          isTourPinRef.current = false;
+        }, 320);
+      }
+    },
+    [activeSeries, topClimaxRoundIndex]
+  );
+
+  const scheduleTourFrom = useCallback(
+    (startBeat: number) => {
+      tourTimersRef.current.forEach((id) => window.clearTimeout(id));
+      tourTimersRef.current = [];
+      applyTourBeat(startBeat);
+
+      const timers: number[] = [];
+      const beatMs = 4200;
+      for (let next = startBeat + 1; next <= 6; next++) {
+        const delay = (next - startBeat) * beatMs;
+        timers.push(window.setTimeout(() => applyTourBeat(next), delay));
+      }
+      timers.push(
+        window.setTimeout(() => {
+          mapCanvasRef.current?.setWhiteboard(false, []);
+          setTourStep(null);
+          tourTimersRef.current = [];
+        }, (7 - startBeat) * beatMs)
+      );
+      tourTimersRef.current = timers;
+    },
+    [applyTourBeat]
+  );
+
   const startTour = () => {
     stopTour();
-    // Run the 6-step commercial walkthrough directly on the active match (real GRID or built-in demo)
-    const series = activeSeries;
-    const midRoundIdx = Math.min(series.rounds.length - 1, Math.max(0, Math.min(2, series.rounds.length - 1)));
-    const midRound = series.rounds[midRoundIdx] ?? series.rounds[0];
-    const peakT = Math.min(Math.max(12, Math.round((midRound?.durationSec ?? 40) * 0.38)), (midRound?.durationSec ?? 40) - 4);
+    scheduleTourFrom(1);
+  };
 
-    const demoShapes: DrawShape[] = [
-      {
-        tool: 'arrow',
-        color: '#00AEEF',
-        points: [
-          { x: 0.375, y: 0.315 },
-          { x: 0.245, y: 0.445 },
-        ],
-      },
-      {
-        tool: 'smoke',
-        color: '#10B981',
-        points: [
-          { x: 0.25, y: 0.46 },
-          { x: 0.295, y: 0.46 },
-        ],
-      },
-    ];
-
-    // Step 1: Live Tactical War Room (Territory + Crossfires + Live Roster & Utility Budget)
-    setSelectedRoundIndex(midRoundIdx);
-    setCurrentTime(Math.max(4, peakT - 5));
-    setSpeed(1);
-    setIsPlaying(true);
-    setHighlightedZone(null);
-    setActiveRuleId(null);
-    const sid = series.id;
-    setSnapshotsBySeries((prev) => ({
-      ...prev,
-      [sid]: (prev[sid] ?? []).filter((s) => !s.id.startsWith('tour-')),
-    }));
-    setActiveTab('live');
-    setTourStep(1);
-    mapCanvasRef.current?.setPovMode('ALL');
-    mapCanvasRef.current?.setOverlays({ territory: true, tactics: true });
-    mapCanvasRef.current?.setHeatmaps({ duels: false, default: false, utility: false });
-    mapCanvasRef.current?.setWhiteboard(false, []);
-
-    const t2 = window.setTimeout(() => {
-      // Step 2: Coach Fog-of-War POV (OPP POV) — Information Asymmetry
-      setTourStep(2);
-      setCurrentTime(peakT);
-      setIsPlaying(false);
-      mapCanvasRef.current?.setPovMode('OPP');
-    }, 3400);
-
-    const t3 = window.setTimeout(() => {
-      // Step 3: Category 1 Utility Placement (Placeables + 3D Aim Rays)
-      setTourStep(3);
-      mapCanvasRef.current?.setPovMode('ALL');
-      setUtilityFilter((prev) => ({ ...prev, side: 'ALL', category: 'all', timeWindow: 'all' }));
-      setActiveTab('utility');
-    }, 6800);
-
-    const t4 = window.setTimeout(() => {
-      // Step 4: Category 1 Operator & Odin Tendency Profiler
-      setTourStep(4);
-      setOperatorFilter((prev) => ({ ...prev, side: 'ALL', weapon: 'all', timeWindow: 'all' }));
-      setActiveTab('operator');
-    }, 10200);
-
-    const t5 = window.setTimeout(() => {
-      // Step 5: Same-Frame Coach Whiteboard + Composite PNG Pin to Brief
-      setTourStep(5);
-      setActiveTab('brief');
-      mapCanvasRef.current?.setWhiteboard(true, demoShapes);
-      window.setTimeout(() => {
-        isTourPinRef.current = true;
-        mapCanvasRef.current?.pinSnapshot();
-        isTourPinRef.current = false;
-      }, 320);
-    }, 13600);
-
-    const t6 = window.setTimeout(() => {
-      // Step 6: Match Analytics Dashboard
-      setTourStep(6);
+  const advanceTourStep = () => {
+    if (tourStep === null) return;
+    if (tourStep >= 6) {
       mapCanvasRef.current?.setWhiteboard(false, []);
-      setActiveTab('analytics');
-    }, 17200);
-
-    const tEnd = window.setTimeout(() => {
-      setTourStep(null);
-      tourTimersRef.current = [];
-    }, 20600);
-
-    tourTimersRef.current = [t2, t3, t4, t5, t6, tEnd];
+      stopTour();
+    } else {
+      scheduleTourFrom(tourStep + 1);
+    }
   };
 
   const loadLocalGridMatch = useCallback(async (item: GridCatalogItem) => {
@@ -811,7 +847,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v3.3</span>
+              <span className="version-pill">v3.4</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz
@@ -1359,6 +1395,28 @@ export function App() {
         <div className="tour-narrator-pill" role="status" aria-live="polite">
           <span className="tour-pulse-dot" />
           <span className="tour-narrator-text">{TOUR_CAPTIONS[tourStep][lang]}</span>
+          <button
+            type="button"
+            className="tour-step-btn"
+            onClick={advanceTourStep}
+            title={lang === 'zh' ? '下一步演示' : 'Next Tour Beat'}
+          >
+            {tourStep < 6
+              ? lang === 'zh'
+                ? '下一步 ⏭'
+                : 'Next ⏭'
+              : lang === 'zh'
+                ? '完成 ✓'
+                : 'Finish ✓'}
+          </button>
+          <button
+            type="button"
+            className="tour-close-x"
+            onClick={stopTour}
+            aria-label={lang === 'zh' ? '退出导览' : 'Exit Tour'}
+          >
+            ✕
+          </button>
         </div>
       )}
 

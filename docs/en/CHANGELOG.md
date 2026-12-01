@@ -213,3 +213,10 @@
 - Shipped `src/engine/roundFilter.ts` and `src/engine/roundFilter.test.ts` (**15 suites / 54/54 Vitest PASS**), embedding zero-vertical-overhead smart round filter chips (`ALL / OP / FULL / 1vX / C9 W` with live counts) directly beside the round selector strip.
 - Added golden Operator/Odin micro-dots, rich bilingual tooltips, and smooth `scrollIntoView` centering whenever `★ Top Drama` or `Jump to Proof` switches rounds across 22R–44R matches.
 - Verified **54/54 Vitest PASS**, **0 build errors**, `verify:license` PASS.
+
+
+## v3.4 — Choreographed Broadcast Director Tour with Interactive `Next ⏭` Pacing (Archived)
+- Re-choreographed **`▶ Auto Tour`** into a 6-beat broadcast showcase highlighting the full `v3.0–v3.3` suite:
+  - `1/6` Clean Film on `★ Top Drama` round firing live `FIRST BLOOD` FX → `2/6` Player Spotlight on the active Operator/Duelist with 15s golden trail → `3/6` `Tactical` War Room + `OPP POV` Fog-of-War contrast → `4/6` Category 1 Placeables & 3D Aim Rays → `5/6` Category 1 Operator/Odin Profiler → `6/6` Same-Frame Whiteboard Counter pinned into `Brief`.
+- Added interactive **`Next ⏭` / `Finish ✓`** and `✕` controls inside the narrator pill so presenters and screen recorders can advance beats in lockstep with live voiceover.
+- Verified **54/54 Vitest PASS**, **0 build errors**, `verify:license` PASS.
