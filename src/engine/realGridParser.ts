@@ -1352,6 +1352,29 @@ export function parseRealGridSeries(
   const finalRound = finalizedRounds[finalizedRounds.length - 1];
   const scoreStr = finalRound ? `${finalRound.c9ScoreAfter}–${finalRound.oppScoreAfter}` : '';
 
+  // Infer actual feed sample rate from tick spacing when supplement isn't supplied (e.g. 5Hz GC/Masters)
+  let detectedHz = supplement.sampleRateHz;
+  if (detectedHz <= 1) {
+    const tickDeltas: number[] = [];
+    for (const r of finalizedRounds) {
+      for (let i = 1; i < r.ticks.length && tickDeltas.length < 300; i++) {
+        const dt = r.ticks[i].t - r.ticks[i - 1].t;
+        if (dt > 0.05 && dt < 2.5) tickDeltas.push(dt);
+      }
+      if (tickDeltas.length >= 300) break;
+    }
+    if (tickDeltas.length > 0) {
+      tickDeltas.sort((a, b) => a - b);
+      const medianSec = tickDeltas[Math.floor(tickDeltas.length / 2)];
+      if (medianSec <= 0.35) {
+        detectedHz = 5;
+        for (const r of finalizedRounds) {
+          r.sampleRateHz = 5;
+        }
+      }
+    }
+  }
+
   return {
     id: `grid-${seriesId}-g${targetGameNumber}`,
     seriesId,
@@ -1367,6 +1390,6 @@ export function parseRealGridSeries(
     rounds: finalizedRounds,
     dataSource: 'grid-real',
     hasAbilitySupplement: supplement.byEventId.size > 0,
-    sampleRateHz: supplement.sampleRateHz,
+    sampleRateHz: detectedHz,
   };
 }

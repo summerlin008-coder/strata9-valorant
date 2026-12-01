@@ -121,8 +121,10 @@ export function App() {
     timeWindow: 'all',
   });
   const [selectedOpClusterId, setSelectedOpClusterId] = useState<string | null>(null);
-  const [pinnedSnapshots, setPinnedSnapshots] = useState<PinnedSnapshot[]>([]);
-  const [bookmarks, setBookmarks] = useState<CoachBookmark[]>([]);
+  const [snapshotsBySeries, setSnapshotsBySeries] = useState<Record<string, PinnedSnapshot[]>>({});
+  const [bookmarksBySeries, setBookmarksBySeries] = useState<Record<string, CoachBookmark[]>>({});
+  const pinnedSnapshots = snapshotsBySeries[activeSeries.id] ?? [];
+  const bookmarks = bookmarksBySeries[activeSeries.id] ?? [];
   const [bookmarkComposerOpen, setBookmarkComposerOpen] = useState(false);
   const [bookmarkTag, setBookmarkTag] = useState<CoachBookmarkTag>('over-rotation');
   const [bookmarkNote, setBookmarkNote] = useState('');
@@ -226,7 +228,11 @@ export function App() {
       wpPct: liveMetrics?.c9WpPct ?? 50,
       snapshotDataUrl: snapUrl,
     };
-    setBookmarks((prev) => [nextBm, ...prev]);
+    const sid = activeSeries.id;
+    setBookmarksBySeries((prev) => ({
+      ...prev,
+      [sid]: [nextBm, ...(prev[sid] ?? [])],
+    }));
     setBookmarkNote('');
     setBookmarkComposerOpen(false);
     setActiveTab('brief');
@@ -365,7 +371,11 @@ export function App() {
     setIsPlaying(true);
     setHighlightedZone(null);
     setActiveRuleId(null);
-    setPinnedSnapshots((prev) => prev.filter((s) => !s.id.startsWith('tour-')));
+    const sid = series.id;
+    setSnapshotsBySeries((prev) => ({
+      ...prev,
+      [sid]: (prev[sid] ?? []).filter((s) => !s.id.startsWith('tour-')),
+    }));
     setActiveTab('live');
     setTourStep(1);
     mapCanvasRef.current?.setPovMode('ALL');
@@ -549,11 +559,19 @@ export function App() {
 
   const handlePinSnapshot = (snapshot: PinnedSnapshot) => {
     const tagged = isTourPinRef.current ? { ...snapshot, id: `tour-${snapshot.id}` } : snapshot;
-    setPinnedSnapshots((prev) => [tagged, ...prev]);
+    const sid = activeSeries.id;
+    setSnapshotsBySeries((prev) => ({
+      ...prev,
+      [sid]: [tagged, ...(prev[sid] ?? [])],
+    }));
   };
 
   const handleRemoveSnapshot = (id: string) => {
-    setPinnedSnapshots((prev) => prev.filter((s) => s.id !== id));
+    const sid = activeSeries.id;
+    setSnapshotsBySeries((prev) => ({
+      ...prev,
+      [sid]: (prev[sid] ?? []).filter((s) => s.id !== id),
+    }));
   };
 
   const handleUploadGridFiles = async (
@@ -742,7 +760,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.8</span>
+              <span className="version-pill">v2.9</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz
@@ -1221,9 +1239,13 @@ export function App() {
               snapshots={pinnedSnapshots}
               bookmarks={bookmarks}
               onRemoveSnapshot={handleRemoveSnapshot}
-              onRemoveBookmark={(id) =>
-                setBookmarks((prev) => prev.filter((b) => b.id !== id))
-              }
+              onRemoveBookmark={(id) => {
+                const sid = activeSeries.id;
+                setBookmarksBySeries((prev) => ({
+                  ...prev,
+                  [sid]: (prev[sid] ?? []).filter((b) => b.id !== id),
+                }));
+              }}
               onJumpToBookmark={handleJumpToBookmark}
               lang={lang}
             />

@@ -38,6 +38,25 @@ describe('turningPoints — Win Probability Curve & Climax Turning-Point Engine'
     expect(metrics.c9WpPct + metrics.oppWpPct).toBe(100);
   });
 
+  it('detects Fake Defuse & live post-plant Spike countdown on upgraded static demo', () => {
+    const r1 = BUILTIN_SERIES.ascent.rounds[0];
+    const tps = detectTurningPoints(r1, 'ascent', 'Cloud9', 'Vortex');
+    expect(tps.some((t) => t.kind === 'fake-defuse')).toBe(true);
+
+    const postPlant = computeLiveDualMetrics(r1, 40);
+    expect(postPlant.spikePlantedSite).toBe('A');
+    expect(postPlant.spikeRemainingSec).not.toBeNull();
+    expect(postPlant.spikeRemainingSec!).toBeGreaterThan(30);
+    expect(postPlant.spikeRemainingSec!).toBeLessThanOrEqual(45);
+  });
+
+  it('tracks Haven 3-site Spike countdown cleanly on C-Site plant', () => {
+    const r4 = BUILTIN_SERIES.haven.rounds[3];
+    const postPlant = computeLiveDualMetrics(r4, 36);
+    expect(postPlant.spikePlantedSite).toBe('C');
+    expect(postPlant.spikeRemainingSec).not.toBeNull();
+  });
+
   const feed2775984 = path.resolve(
     process.cwd(),
     '../stl-hackathon-2026-grid-starter/val/events_2775984_grid.jsonl.zst'

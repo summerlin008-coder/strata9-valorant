@@ -179,3 +179,10 @@
 - Rewrote `README.md`, `docs/zh/01_RESEARCH_AND_PRD.md`, `docs/zh/02_TECH_SPEC.md`, `docs/en/01_RESEARCH_AND_PRD.md`, and `docs/en/02_TECH_SPEC.md` in crisp, grounded prose matching the full `v2.x` architecture and strict GRID zero-redistribution compliance.
 - Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS.
 - **Next iteration (`v2.9` · Round 10/10 · Commercial Release Candidate) focus:** Full **multi-viewport (`1280×800` & `1440×900`) end-to-end visual audit** across real VCT Ascent, `5Hz` Cloud9 GC Haven, `OPP POV`, `Util`, `Op`, `Data`, `Brief` export, `中文` mode, and `▶ Auto Tour`; expand unit coverage to `48+` tests; tag **`v2.9`** and verify GitHub Pages deployment.
+
+
+## v2.9 — Commercial Release Candidate: Multi-Viewport E2E Audit, 49/49 Vitest & Per-Match Film Reels (Round 10/10 Complete)
+- Added tick-delta fallback sample-rate inference in `realGridParser.ts` and expanded unit coverage by 4 E2E tests (including real `1Hz` VCT Haven + `5Hz` Cloud9 Game Changers Haven 44-round merge, static-demo Fake Defuse detection, and 3-site Haven Spike countdowns) — reaching **13 test suites / 49/49 Vitest PASS**.
+- Passed full **`1280×800` & `1440×900`** live E2E audit across real Sentinels vs Cloud9 Ascent (`Util`, `Op`, `Data`, `Brief` bookmark + unclipped `Export .md`) and **`5Hz` Cloud9 GC vs FlyQuest Red Haven** (**0 console errors**, **0 layout overflow**, `54px` header, `32×32px` logo).
+- Fixed the final RC audit finding immediately: scoped **Coach Bookmarks & Pinned Snapshots per `series.id`** so switching between matches never leaks notes across maps while preserving each match's film reel on return.
+- Verified **49/49 Vitest PASS**, **0 TypeScript/Vite build errors**, `verify:license` PASS (zero licensed GRID data in git), tagged **`v2.9`**, and pushed to GitHub & GitHub Pages.

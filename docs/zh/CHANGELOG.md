@@ -180,3 +180,10 @@
 - 严格按真人去 AI 腔标准全面重写 `README.md`、`docs/zh/01_RESEARCH_AND_PRD.md`、`docs/zh/02_TECH_SPEC.md`、`docs/en/01_RESEARCH_AND_PRD.md`、`docs/en/02_TECH_SPEC.md`，100% 对齐 `v2.x` 最终实装能力与零 GRID 分发合规策略。
 - 全量 **45/45 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过。
 - **下一轮（v2.9 · 第 10/10 轮 · 商业发布候选终检）核心改动**：执行 **`1280×800` 与 `1440×900` 双分辨率全视图端到端大考**（覆盖真实 Ascent、5Hz Cloud9 GC Haven、`OPP POV`、`Util` 3D 射线、`Op` 狙击画像、`Data`、`Brief` 导出、中文模式与 `▶ Auto Tour`），修净全部终检微瑕、补齐最终单测至 `48+` 项、打标 **`v2.9`** 并核验 GitHub Pages 线上发布。
+
+
+## v2.9 — 商业发布候选终检（RC）：双分辨率全视图大考、49/49 单测与 5Hz 自动识别（第 10/10 轮 · 完结里程碑）
+- 补齐 `realGridParser.ts` 无补全包场景下的 **tick 间隔自动推断采样率** 兜底逻辑，新增 4 项端到端单测（覆盖 `1Hz` 100T Haven + `5Hz` Cloud9 GC FlyQuest Red Haven 跨场次 44 回合真实聚合、内置静态包假拆与三包点倒计时验证），全量单测跃升至 **13 套件 / 49/49 PASS**。
+- 完成 **`1280×800` 与 `1440×900` 双分辨率全视图实机大考**：逐一验收真实 Sentinels vs Cloud9 Ascent（`Util` 70 次 100% 3D 落点、`Op` `zekken` + `Zellsis`、`Data` 经济与包点图、`Brief` `B` 键打点与未裁切 `Export .md`）以及 **5Hz Cloud9 Game Changers Haven** 实况回放（0 控制台报错、0 横纵向溢出、`54px` 单行顶栏、`32×32px` Logo）。
+- 立即修净终检发现的跨对局打点隔离微瑕：将 `Brief` 复盘打点与白板快照升级为 **按 `series.id` 独立隔离存储**，切换不同比赛不再串味，切回原对局仍完整保留。
+- 全量 **49/49 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过（仓库 0 字节受限 GRID 数据），正式打标 **`v2.9`** 推送至 GitHub 并触发 GitHub Pages 自动构建。
