@@ -144,3 +144,11 @@
 - Upgraded `BriefPanel.tsx` into **`COACH BRIEF & FILM REEL`** featuring 1-click **`Jump Frame ↗`** bookmark playback and **`Export .md`** full Match Dossier download; fixed `Export .md` right-edge padding inside the 340px sidebar and live-verified `v2.3`'s foreground `◆ +1 ULT · neT` capture badge.
 - Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.5` · Round 6/10) focus:** **Multi-Match Cross-Series Aggregation & 5Hz Game Changers Suite** — combine multiple official GRID games on the same map/team into a unified multi-series sample (`e.g. 43–44 rounds across 2 series`) so `Scout`, `Util`, and `Op` deliver true pro-grade sample sizes.
+
+
+## v2.5 — Multi-Match Cross-Series Aggregation & 5Hz Game Changers Suite (Audited & Archived · Round 6/10)
+- Shipped `src/engine/matchAggregator.ts` and `src/engine/matchAggregator.test.ts` (**45/45 Vitest PASS**), added local read-only `/api/grid/aggregate` endpoint in `vite.config.ts`, and added 1-click **`Multi-Series Aggregation`** quick-launch chips to `MatchLibraryModal.tsx` (`⚡ ASCENT 2 matches · 43R`, `⚡ HAVEN 2 matches · 44R`, `⚡ PEARL`, `⚡ ICEBOX`, `⚡ LOTUS`).
+- Sequentially renumbers rounds across series on the same map while aligning Cloud9 perspective and preserving 3D ability supplements: live-verified 43-round aggregated Ascent (`Sentinels + G2 Esports`) surfaces cross-series **`Op` Profiler** (`OPERATOR 12/43R (28%)` across `BABYBAY / zekken / Zellsis`) and **`Util` Intel** (`21R · 97 casts · 100% 3D AIM`).
+- Fixed `.top-bar` header wrapping on long multi-series titles by adding clean `min-width: 0` ellipsis truncation on `.series-title` / `.series-meta` and locking `.top-controls` to a single row.
+- Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.6` · Round 7/10) focus:** Upgrade license-clean built-in static demo payloads (`sampleData.ts`) with full 3D aim rays, Operator/Odin profiles, Ultimate Orbs, and Fake Defuse events so public GitHub Pages visitors see 100% of `v2.x` intelligence without local GRID files, plus modernize the 6-step bilingual **`▶ Auto Tour`**.

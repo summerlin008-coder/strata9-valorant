@@ -145,3 +145,11 @@
 - 升级 `BriefPanel.tsx` 为 **主教练复盘与赛前简报**，展示完整时间戳打点列表（含 WP%、比分、批注与缩略图，支持一键 `跳回此帧 ↗`）并新增 **`导出 .md`** 一键下载整场复盘简报文件；实机修净了 `Export .md` 按钮在 340px 侧栏右侧微贴边的问题，并同步验证了 `v2.3` 前景 `◆ +1 ULT · neT` 提示清晰可见。
 - 全量 **44/44 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
 - **下一轮（v2.5 · 第 6/10 轮）核心改动**：上线 **跨场次多局样本聚合引擎（Multi-Match Cross-Series Aggregation）** 与 **5Hz Cloud9 Game Changers 实战集**——支持把同一地图的多场官方 GRID 比赛合成为大样本侦察包（例如合并两场 Ascent 共 43 回合或两场 Haven 共 44 回合），让 `Util`、`Op` 和 `Scout` 的统计样本量从单局跃升至多系列赛级别。
+
+
+## v2.5 — 跨场次多局样本聚合引擎与 5Hz Game Changers 实战集（已实机验收存档 · 第 6/10 轮）
+- 新增 `src/engine/matchAggregator.ts` 与 `src/engine/matchAggregator.test.ts`（全量 **45/45 单测 PASS**），在 `vite.config.ts` 中新增本地只读 `/api/grid/aggregate` 聚合接口，并在 `MatchLibraryModal.tsx` 顶部增加 **`Multi-Series Aggregation` 一键跨场合集**（`⚡ ASCENT 2 matches · 43R`、`⚡ HAVEN 2 matches · 44R`、`⚡ PEARL`、`⚡ ICEBOX`、`⚡ LOTUS`）。
+- 聚合逻辑严格按同张地图连续重编回合号、自动对齐 Cloud9 视角方向、累加跨系列赛比分与样本量：实机验证 43 回合 Ascent 合集（Sentinels + G2 Esports）下，**`Op` 面板直接产出跨队狙击画像**（`OPERATOR 12/43R (28%)`，同时覆盖 `BABYBAY / zekken / Zellsis`），**`Util` 面板产出 21 回合 97 次投掷、100% 3D 瞄准落点还原**。
+- 实机自检并修净长标题（聚合多支对手队名）导致顶栏折行撑高的问题，锁定 `.top-bar` 单行 54px 高度与省略号截断。
+- 全量 **45/45 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
+- **下一轮（v2.6 · 第 7/10 轮）核心改动**：升级零依赖静态演示包（GitHub Pages 访客开箱即见完整 3D 道具落点射线、狙击手倾向、大招球争夺与拆包博弈），并重构 6 步双语 **`▶ Auto Tour`** 覆盖全部 `v2.x` 商业化功能链路。

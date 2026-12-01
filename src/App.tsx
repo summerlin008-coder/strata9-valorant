@@ -382,6 +382,35 @@ export function App() {
     }
   }, []);
 
+  const loadAggregatedGridMatches = useCallback(
+    async (items: GridCatalogItem[], mapId: string) => {
+      setLoadingMatchKey(`agg:${mapId}`);
+      try {
+        const qs = items.map((it) => `${it.seriesId}:${it.gameNumber}`).join(',');
+        const res = await fetch(`/api/grid/aggregate?items=${encodeURIComponent(qs)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const series = (await res.json()) as MatchSeries;
+        if (series.rounds.length > 0) {
+          setImportedSeries(series);
+          setSelectedRoundIndex(0);
+          setCurrentTime(0);
+          setHighlightedZone(null);
+          setActiveRuleId(null);
+          setIsPlaying(true);
+          setImportStatus(
+            `AGG · ${items.length}M · ${series.rounds.length}R · ${series.sampleRateHz ?? 1}Hz`
+          );
+          setLibraryOpen(false);
+        }
+      } catch {
+        setImportStatus('Failed to aggregate local GRID series');
+      } finally {
+        setLoadingMatchKey(null);
+      }
+    },
+    []
+  );
+
   // Auto-discover sibling stl-hackathon-2026-grid-starter catalog when running locally
   useEffect(() => {
     let cancelled = false;
@@ -645,7 +674,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.4</span>
+              <span className="version-pill">v2.5</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -1105,6 +1134,7 @@ export function App() {
         loadingMatchKey={loadingMatchKey}
         onClose={() => setLibraryOpen(false)}
         onSelectLocalGridMatch={loadLocalGridMatch}
+        onAggregateLocalGridMatches={loadAggregatedGridMatches}
         onSelectBuiltinMap={handleMapSwitch}
         onUploadGridFiles={handleUploadGridFiles}
       />

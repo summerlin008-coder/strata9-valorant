@@ -11,6 +11,7 @@ interface MatchLibraryModalProps {
   loadingMatchKey: string | null;
   onClose: () => void;
   onSelectLocalGridMatch: (item: GridCatalogItem) => void;
+  onAggregateLocalGridMatches?: (items: GridCatalogItem[], map: MapId) => void;
   onSelectBuiltinMap: (map: 'ascent' | 'haven') => void;
   onUploadGridFiles: (feedFile: File, supplementFile: File | null, gameNumber: number) => void;
 }
@@ -25,6 +26,7 @@ export const MatchLibraryModal: React.FC<MatchLibraryModalProps> = ({
   loadingMatchKey,
   onClose,
   onSelectLocalGridMatch,
+  onAggregateLocalGridMatches,
   onSelectBuiltinMap,
   onUploadGridFiles,
 }) => {
@@ -38,6 +40,22 @@ export const MatchLibraryModal: React.FC<MatchLibraryModalProps> = ({
     const set = new Set<MapId>();
     localMatches.forEach((m) => set.add(m.map));
     return Array.from(set).sort();
+  }, [localMatches]);
+
+  const aggregatableGroups = useMemo(() => {
+    const byMap = new Map<MapId, GridCatalogItem[]>();
+    for (const m of localMatches) {
+      const arr = byMap.get(m.map) ?? [];
+      arr.push(m);
+      byMap.set(m.map, arr);
+    }
+    return Array.from(byMap.entries())
+      .filter(([, arr]) => arr.length >= 2)
+      .map(([map, items]) => ({
+        map,
+        items,
+        totalRoundsApprox: items.reduce((acc, it) => acc + it.team1Score + it.team2Score, 0),
+      }));
   }, [localMatches]);
 
   const filteredMatches = useMemo(() => {
@@ -123,7 +141,28 @@ export const MatchLibraryModal: React.FC<MatchLibraryModalProps> = ({
           </div>
 
           {catalogAvailable ? (
-            <div className="match-grid">
+            <>
+              {onAggregateLocalGridMatches && aggregatableGroups.length > 0 && (
+                <div className="agg-strip">
+                  <span className="agg-strip-label">
+                    {lang === 'zh' ? '跨场多局大样本聚合：' : 'Multi-Series Aggregation:'}
+                  </span>
+                  {aggregatableGroups.map((grp) => (
+                    <button
+                      key={`agg-${grp.map}`}
+                      type="button"
+                      className="agg-pack-btn"
+                      disabled={loadingMatchKey !== null}
+                      onClick={() => onAggregateLocalGridMatches(grp.items, grp.map)}
+                    >
+                      ⚡ {grp.map.toUpperCase()} ({grp.items.length}{' '}
+                      {lang === 'zh' ? '场' : 'matches'} · {grp.totalRoundsApprox}R)
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="match-grid">
               {filteredMatches.map((item) => {
                 const key = `${item.seriesId}:${item.gameNumber}`;
                 const matchId = `grid-${item.seriesId}-g${item.gameNumber}`;
@@ -167,7 +206,8 @@ export const MatchLibraryModal: React.FC<MatchLibraryModalProps> = ({
                   </button>
                 );
               })}
-            </div>
+              </div>
+            </>
           ) : (
             <div className="modal-notice">
               {lang === 'zh'

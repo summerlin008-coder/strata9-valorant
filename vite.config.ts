@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { mergeSeriesForScouting } from './src/engine/matchAggregator';
 import { parseRealGridSeries } from './src/engine/realGridParser';
 import { normalizeMapId } from './src/maps/mapGeometry';
 import type { GridCatalogItem, MatchSeries } from './src/types/telemetry';
@@ -145,6 +146,35 @@ function createGridBridgeMiddleware() {
       return;
     }
 
+    const loadOneSeries = (seriesId: string, gameNumber: number): MatchSeries | null => {
+      const cacheKey = `${seriesId}:${gameNumber}`;
+      const cached = matchCache.get(cacheKey);
+      if (cached) return cached;
+
+      const feedPath = path.join(dataDir, `val/events_${seriesId}_grid.jsonl.zst`);
+      if (!fs.existsSync(feedPath)) return null;
+
+      const catalog = buildCatalog();
+      const meta = catalog.localMatches.find(
+        (m) => m.seriesId === seriesId && m.gameNumber === gameNumber
+      );
+      const supPath = path.join(dataDir, `val-ability-supplements/${seriesId}.jsonl.zst`);
+      const feedBytes = new Uint8Array(fs.readFileSync(feedPath));
+      const supBytes = fs.existsSync(supPath) ? new Uint8Array(fs.readFileSync(supPath)) : null;
+
+      const parsed = parseRealGridSeries(feedBytes, {
+        gameNumber,
+        supplementInput: supBytes,
+        tournament: meta?.event || 'VCT Official GRID Telemetry',
+        stage: meta?.stage,
+        date: meta?.date,
+        patch: meta?.patch,
+      });
+
+      matchCache.set(cacheKey, parsed);
+      return parsed;
+    };
+
     if (url.pathname === '/api/grid/match') {
       const seriesId = url.searchParams.get('seriesId') || '';
       const gameNumber = Number(url.searchParams.get('gameNumber') || '1');
@@ -155,45 +185,61 @@ function createGridBridgeMiddleware() {
         return;
       }
 
-      const cacheKey = `${seriesId}:${gameNumber}`;
-      const cached = matchCache.get(cacheKey);
-      if (cached) {
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(cached));
-        return;
-      }
-
-      const feedPath = path.join(dataDir, `val/events_${seriesId}_grid.jsonl.zst`);
-      if (!fs.existsSync(feedPath)) {
-        res.statusCode = 404;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: `Series ${seriesId} not found in local STL_DATA_DIR` }));
-        return;
-      }
-
       try {
-        const catalog = buildCatalog();
-        const meta = catalog.localMatches.find(
-          (m) => m.seriesId === seriesId && m.gameNumber === gameNumber
-        );
-        const supPath = path.join(dataDir, `val-ability-supplements/${seriesId}.jsonl.zst`);
-        const feedBytes = new Uint8Array(fs.readFileSync(feedPath));
-        const supBytes = fs.existsSync(supPath) ? new Uint8Array(fs.readFileSync(supPath)) : null;
-
-        const parsed = parseRealGridSeries(feedBytes, {
-          gameNumber,
-          supplementInput: supBytes,
-          tournament: meta?.event || 'VCT Official GRID Telemetry',
-          stage: meta?.stage,
-          date: meta?.date,
-          patch: meta?.patch,
-        });
-
-        matchCache.set(cacheKey, parsed);
+        const parsed = loadOneSeries(seriesId, gameNumber);
+        if (!parsed) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: `Series ${seriesId} not found in local STL_DATA_DIR` }));
+          return;
+        }
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(parsed));
+      } catch (err) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: String(err) }));
+      }
+      return;
+    }
+
+    if (url.pathname === '/api/grid/aggregate') {
+      const rawItems = (url.searchParams.get('items') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      const specs: Array<{ seriesId: string; gameNumber: number }> = [];
+      for (const item of rawItems) {
+        const [sid, gStr] = item.split(':');
+        const gNum = Number(gStr || '1');
+        if (/^\d+$/.test(sid) && Number.isInteger(gNum) && gNum >= 1 && gNum <= 5) {
+          specs.push({ seriesId: sid, gameNumber: gNum });
+        }
+      }
+      if (specs.length === 0) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: 'Provide items=seriesId:gameNumber,...' }));
+        return;
+      }
+      try {
+        const loaded: MatchSeries[] = [];
+        for (const sp of specs) {
+          const m = loadOneSeries(sp.seriesId, sp.gameNumber);
+          if (m) loaded.push(m);
+        }
+        if (loaded.length === 0) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'No matching local GRID series found' }));
+          return;
+        }
+        const merged = mergeSeriesForScouting(loaded);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(merged));
       } catch (err) {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json');

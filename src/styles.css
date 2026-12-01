@@ -75,7 +75,9 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 18px;
+  gap: 12px;
+  padding: 9px 18px;
+  min-height: 54px;
   border-bottom: 1px solid var(--border-subtle);
   background: rgba(15, 22, 36, 0.85);
   backdrop-filter: blur(8px);
@@ -86,11 +88,19 @@ body,
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.brand-group > div {
+  min-width: 0;
+  flex: 1;
 }
 
 .brand-logo {
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   border-radius: 7px;
   background: linear-gradient(135deg, var(--c9-blue), #0284c7);
   color: #06101d;
@@ -106,12 +116,15 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .brand-name {
   font-weight: 700;
   font-size: 14px;
   letter-spacing: 0.06em;
+  flex-shrink: 0;
 }
 
 .version-pill {
@@ -122,28 +135,39 @@ body,
   background: rgba(0, 174, 239, 0.14);
   color: var(--c9-blue);
   border: 1px solid rgba(0, 174, 239, 0.3);
+  flex-shrink: 0;
 }
 
 .series-sep {
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .series-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .series-meta {
   font-size: 11px;
   color: var(--text-secondary);
   margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .top-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .import-badge {
@@ -153,6 +177,10 @@ body,
   border: 1px solid rgba(16, 185, 129, 0.3);
   padding: 4px 10px;
   border-radius: 6px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .map-switcher {
@@ -3272,4 +3300,40 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+
+/* v2.5 Multi-Match Cross-Series Aggregation Strip */
+.agg-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(0, 174, 239, 0.08);
+  border: 1px solid rgba(0, 174, 239, 0.3);
+}
+
+.agg-strip-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--c9-blue);
+}
+
+.agg-pack-btn {
+  background: rgba(9, 13, 22, 0.85);
+  border: 1px solid rgba(0, 174, 239, 0.45);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.agg-pack-btn:hover:not(:disabled) {
+  background: rgba(0, 174, 239, 0.22);
+  border-color: var(--c9-blue);
 }
