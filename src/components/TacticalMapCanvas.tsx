@@ -1521,7 +1521,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'bottom';
-        ctx.fillText('20m · Knife 3.0s · Rifle 3.7s', bx, by - 6);
+        ctx.fillText(
+          lang === 'zh'
+            ? '20m · 持刀 3.0s · 步枪 3.7s'
+            : '20m · Knife 3.0s · Rifle 3.7s',
+          bx,
+          by - 6
+        );
         ctx.restore();
       }
 
@@ -1891,8 +1897,12 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                     ? '全图'
                     : 'ALL'
                   : mode === 'C9'
-                    ? 'C9 POV'
-                    : 'OPP POV'}
+                    ? lang === 'zh'
+                      ? 'C9 视角'
+                      : 'C9 POV'
+                    : lang === 'zh'
+                      ? '对手视角'
+                      : 'OPP POV'}
               </button>
             ))}
           </div>
@@ -2055,7 +2065,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           <div className="canvas-overlay-badge">
             <span className="badge-dot" />
             <span>
-              R{round.roundNumber} · C9 {round.c9Side}
+              R{round.roundNumber} · C9{' '}
+              {lang === 'zh' ? (round.c9Side === 'DEF' ? '防守' : '进攻') : round.c9Side}
             </span>
             <span className="badge-sep">|</span>
             <span className="mono">
@@ -2079,7 +2090,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         {povMode !== 'ALL' && (
           <div className={`pov-hud-badge pov-${povMode.toLowerCase()}`}>
             <span className="mono">
-              {povMode} POV · {livePovReport.enemiesSpotted}/{livePovReport.enemiesTotalAlive}{' '}
+              {povMode === 'C9'
+                ? lang === 'zh'
+                  ? 'C9 视角'
+                  : 'C9 POV'
+                : lang === 'zh'
+                  ? '对手视角'
+                  : 'OPP POV'}{' '}
+              · {livePovReport.enemiesSpotted}/{livePovReport.enemiesTotalAlive}{' '}
               {lang === 'zh' ? '已侦测' : 'Spotted'} · {livePovReport.enemiesInFog}{' '}
               {lang === 'zh' ? '迷雾未知' : 'In Fog'}
             </span>
@@ -2106,17 +2124,31 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
               />
               <span className="tooltip-title">
                 {hoveredPlayer.player.name} · {hoveredPlayer.player.agent} ·{' '}
-                {hoveredPlayer.player.role}
+                {lang === 'zh'
+                  ? hoveredPlayer.player.role === 'Duelist'
+                    ? '决斗'
+                    : hoveredPlayer.player.role === 'Initiator'
+                      ? '先锋'
+                      : hoveredPlayer.player.role === 'Controller'
+                        ? '控场'
+                        : '哨位'
+                  : hoveredPlayer.player.role}
               </span>
             </div>
             <div className="tooltip-meta">
               <span className={`tooltip-hp ${hoveredPlayer.player.alive ? '' : 'dead'}`}>
-                {hoveredPlayer.player.alive ? `${Math.round(hoveredPlayer.player.hp)} HP` : 'DEAD'}
+                {hoveredPlayer.player.alive
+                  ? `${Math.round(hoveredPlayer.player.hp)} HP`
+                  : lang === 'zh'
+                    ? '已阵亡'
+                    : 'DEAD'}
               </span>
               <span className="tooltip-sep">·</span>
               <span className="tooltip-weapon">{hoveredPlayer.player.weapon}</span>
               {hoveredPlayer.player.hasSpike && (
-                <span className="tooltip-spike-badge">SPIKE</span>
+                <span className="tooltip-spike-badge">
+                  {lang === 'zh' ? '爆能器' : 'SPIKE'}
+                </span>
               )}
               {hoveredPlayer.player.alive && hoveredPlayer.player.speedMps !== undefined && (
                 <>
@@ -2149,11 +2181,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             <span className="tact-terr-pill mono">
               <span className="terr-c9">C9 {liveTerritory.c9Pct}%</span>
               <span className="terr-sep">/</span>
-              <span className="terr-opp">OPP {liveTerritory.oppPct}%</span>
+              <span className="terr-opp">
+                {lang === 'zh' ? '对手' : 'OPP'} {liveTerritory.oppPct}%
+              </span>
             </span>
           )}
           <span className="tact-form-pill mono">
-            ATK {liveTactics.atkFormation} · DEF {liveTactics.defFormation}
+            {lang === 'zh' ? '攻' : 'ATK'} {liveTactics.atkFormation} ·{' '}
+            {lang === 'zh' ? '防' : 'DEF'} {liveTactics.defFormation}
           </span>
           {liveTactics.crossfires.length > 0 && (
             <span className="tact-xfire-pill mono">
@@ -2175,7 +2210,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         </span>
         <span className="legend-item">
           <span className="legend-swatch swatch-opp" />
-          <span>OPP</span>
+          <span>{lang === 'zh' ? '对手' : 'OPP'}</span>
         </span>
         <span className="legend-item">
           <span className="legend-swatch swatch-cone" />

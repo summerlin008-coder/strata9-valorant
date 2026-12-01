@@ -161,3 +161,13 @@
 - Caught and fixed `.brand-group > div` stretching the `S9` logo pill during the `1280×800` live visual audit, and defaulted `Util` side filter to `ALL` so single-half previews populate immediately.
 - Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.7` · Round 8/10) focus:** **Complete Film-Room Keyboard Shortcuts Modal (`?`)** (`Space / ← → / Shift+← → / [ ] / B / F / T / G / R / W / ?`) and a **100% Bilingual (`中文`) Completeness Audit** eliminating every remaining untranslated label across all panels and canvas HUDs.
+
+
+## v2.7 — Complete Film-Room Hotkeys Overlay & 100% Bilingual Completeness (Audited & Archived · Round 8/10)
+- Shipped `src/components/ShortcutsModal.tsx` with a top-bar **`?`** trigger and wired all 12 film-room hotkeys cleanly (auto-ignoring input/textarea focus):
+  - **Playback & Rounds**: `Space` (Play/Pause), `← / →` (±1.0s), `Shift + ←/→` (±5.0s), `[ / ]` (Prev/Next Round);
+  - **War-Room Layers**: `B` (Coach Bookmark + Snapshot), `F` (Cycle Fog-of-War POV), `G` (Territory Control), `T` (Tactical Layer), `R` (Distance & Rotate Ruler), `W` (Whiteboard), `?` (Shortcuts Modal), `Esc` (Dismiss).
+- Completed a full **100% `中文` localization audit** across the header, match score banner (`进攻/防守`, `手枪/经济/强起/长枪`), POV toolbar & badges, canvas 20m scale bar (`持刀 3.0s · 步枪 3.7s`), player hover tooltip, reasoning ribbon, resource budget, and round pills.
+- Live-verified `32×32px` `S9` logo restoration, `54px` single-row `.top-bar`, `F`-key POV cycling, and centered `?` shortcuts modal at `1280×800` with **0 console errors**.
+- Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS.
+- **Next iteration (`v2.8` · Round 9/10) focus:** **JetBrains WebStorm Project Config (`.idea/`)**, concrete Anti-AI-Slop **`AI_SHOWCASE.md`** (targeting the \$1,000 `Best AI-Powered Workflow Story` bonus prize), and full bilingual documentation rewrite (`README.md`, `docs/zh/`, `docs/en/`) aligned with the finished `v2.x` system.

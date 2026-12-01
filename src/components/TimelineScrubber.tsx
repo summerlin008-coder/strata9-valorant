@@ -189,7 +189,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           type="button"
           className="play-btn"
           onClick={onTogglePlay}
-          title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+          title={
+            isPlaying
+              ? lang === 'zh'
+                ? '暂停 (空格)'
+                : 'Pause (Space)'
+              : lang === 'zh'
+                ? '播放 (空格)'
+                : 'Play (Space)'
+          }
         >
           {isPlaying ? '❚❚' : '▶'}
         </button>
@@ -288,7 +296,17 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               title={`Round ${r.roundNumber} · Winner: ${r.winner} (${r.winReason})`}
             >
               <span className="pill-num mono">R{r.roundNumber}</span>
-              <span className="pill-eco">{r.oppEconomy.toUpperCase()}</span>
+              <span className="pill-eco">
+                {lang === 'zh'
+                  ? r.oppEconomy === 'pistol'
+                    ? '手枪'
+                    : r.oppEconomy === 'eco'
+                      ? '经济'
+                      : r.oppEconomy === 'force'
+                        ? '强起'
+                        : '长枪'
+                  : r.oppEconomy.toUpperCase()}
+              </span>
               <span className="pill-score mono">
                 {r.c9ScoreAfter}-{r.oppScoreAfter}
               </span>

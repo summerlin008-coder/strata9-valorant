@@ -4,6 +4,7 @@ import { BOOKMARK_TAG_META, BriefPanel } from './components/BriefPanel';
 import { MatchLibraryModal } from './components/MatchLibraryModal';
 import { OperatorProfilerPanel } from './components/OperatorProfilerPanel';
 import { ScoutingPanel } from './components/ScoutingPanel';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { UtilityIntelPanel } from './components/UtilityIntelPanel';
 import {
   type DrawShape,
@@ -85,6 +86,7 @@ export function App() {
   const [importedSeries, setImportedSeries] = useState<MatchSeries | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [catalog, setCatalog] = useState<GridCatalogResponse>({
     available: false,
     totalCatalogSeries: 0,
@@ -237,27 +239,85 @@ export function App() {
     setIsPlaying(false);
   };
 
-  // Spacebar play/pause & B bookmark shortcut
+  // Full film-room keyboard shortcuts (Space, ←/→, Shift+←/→, [/], B, F, G, T, R, W, ?, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (libraryOpen) {
+          setLibraryOpen(false);
+          return;
+        }
+        if (bookmarkComposerOpen) {
+          setBookmarkComposerOpen(false);
+          return;
+        }
+      }
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT');
-      if (isTyping) return;
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
       if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const delta = e.shiftKey ? 5 : 1;
+        setCurrentTime((t) => Math.max(0, +(t - delta).toFixed(1)));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const delta = e.shiftKey ? 5 : 1;
+        const maxT = currentRound?.durationSec ?? 100;
+        setCurrentTime((t) => Math.min(maxT, +(t + delta).toFixed(1)));
+      } else if (e.key === '[') {
+        e.preventDefault();
+        setSelectedRoundIndex((i) => Math.max(0, i - 1));
+        setCurrentTime(0);
+      } else if (e.key === ']') {
+        e.preventDefault();
+        setSelectedRoundIndex((i) => Math.min(rounds.length - 1, i + 1));
+        setCurrentTime(0);
       } else if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         handleOpenBookmarkComposer();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        mapCanvasRef.current?.cyclePovMode();
+      } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        mapCanvasRef.current?.toggleTerritory();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        mapCanvasRef.current?.toggleTactics();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        mapCanvasRef.current?.toggleRuler();
+      } else if (e.key === 'w' || e.key === 'W') {
+        e.preventDefault();
+        mapCanvasRef.current?.toggleWhiteboard();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((o) => !o);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleOpenBookmarkComposer]);
+  }, [
+    handleOpenBookmarkComposer,
+    currentRound?.durationSec,
+    rounds.length,
+    shortcutsOpen,
+    libraryOpen,
+    bookmarkComposerOpen,
+  ]);
 
   const stopTour = () => {
     tourTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -682,10 +742,10 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.6</span>
+              <span className="version-pill">v2.7</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
-                  REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
+                  {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz
                 </span>
               )}
               <span className="series-sep">·</span>
@@ -694,7 +754,11 @@ export function App() {
             <div className="series-meta">
               {activeSeries.tournament}
               {activeSeries.stage ? ` (${activeSeries.stage})` : ''} · {activeSeries.date}
-              {activeSeries.hasAbilitySupplement ? ' · 3D Ability Supplement' : ''}
+              {activeSeries.hasAbilitySupplement
+                ? lang === 'zh'
+                  ? ' · 3D 技能补全'
+                  : ' · 3D Ability Supplement'
+                : ''}
             </div>
           </div>
         </div>
@@ -714,6 +778,16 @@ export function App() {
               : lang === 'zh'
                 ? '▶ 自动导览'
                 : '▶ Auto Tour'}
+          </button>
+
+          <button
+            type="button"
+            className={`shortcuts-btn mono ${shortcutsOpen ? 'active' : ''}`}
+            onClick={() => setShortcutsOpen((o) => !o)}
+            title={lang === 'zh' ? '复盘室快捷键 (?)' : 'Keyboard Shortcuts (?)'}
+            aria-label={lang === 'zh' ? '复盘室快捷键' : 'Keyboard Shortcuts'}
+          >
+            ?
           </button>
 
           <button
@@ -771,8 +845,24 @@ export function App() {
             <div className="team-tag team-c9">
               <span className="team-dot c9" />
               <span className="team-name">{activeSeries.c9TeamName}</span>
-              <span className="side-badge">{currentRound.c9Side}</span>
-              <span className="eco-badge">{currentRound.c9Economy.toUpperCase()}</span>
+              <span className="side-badge">
+                {lang === 'zh'
+                  ? currentRound.c9Side === 'DEF'
+                    ? '防守'
+                    : '进攻'
+                  : currentRound.c9Side}
+              </span>
+              <span className="eco-badge">
+                {lang === 'zh'
+                  ? currentRound.c9Economy === 'pistol'
+                    ? '手枪'
+                    : currentRound.c9Economy === 'eco'
+                      ? '经济'
+                      : currentRound.c9Economy === 'force'
+                        ? '强起'
+                        : '长枪'
+                  : currentRound.c9Economy.toUpperCase()}
+              </span>
               {liveMetrics && (
                 <span className="live-metric-chip mono">
                   {liveMetrics.c9Alive}↑ · {liveMetrics.c9Hp}HP · ${(liveMetrics.c9Loadout / 1000).toFixed(1)}k
@@ -799,9 +889,25 @@ export function App() {
                   ${(liveMetrics.oppLoadout / 1000).toFixed(1)}k · {liveMetrics.oppHp}HP · {liveMetrics.oppAlive}↑
                 </span>
               )}
-              <span className="eco-badge">{currentRound.oppEconomy.toUpperCase()}</span>
+              <span className="eco-badge">
+                {lang === 'zh'
+                  ? currentRound.oppEconomy === 'pistol'
+                    ? '手枪'
+                    : currentRound.oppEconomy === 'eco'
+                      ? '经济'
+                      : currentRound.oppEconomy === 'force'
+                        ? '强起'
+                        : '长枪'
+                  : currentRound.oppEconomy.toUpperCase()}
+              </span>
               <span className="side-badge">
-                {currentRound.c9Side === 'DEF' ? 'ATK' : 'DEF'}
+                {lang === 'zh'
+                  ? currentRound.c9Side === 'DEF'
+                    ? '进攻'
+                    : '防守'
+                  : currentRound.c9Side === 'DEF'
+                    ? 'ATK'
+                    : 'DEF'}
               </span>
               <span className="team-name">{activeSeries.oppTeamName}</span>
               <span className="team-dot opp" />
@@ -993,7 +1099,7 @@ export function App() {
                     </div>
                     <span className="res-meta mono">
                       {resourceBudget.c9.utilRemaining}/{resourceBudget.c9.utilTotal} ·{' '}
-                      {resourceBudget.c9.orbsCaptured} Orb
+                      {resourceBudget.c9.orbsCaptured} {lang === 'zh' ? '球' : 'Orb'}
                     </span>
                   </div>
                   <div className="resource-row">
@@ -1008,7 +1114,7 @@ export function App() {
                     </div>
                     <span className="res-meta mono">
                       {resourceBudget.opp.utilRemaining}/{resourceBudget.opp.utilTotal} ·{' '}
-                      {resourceBudget.opp.orbsCaptured} Orb
+                      {resourceBudget.opp.orbsCaptured} {lang === 'zh' ? '球' : 'Orb'}
                     </span>
                   </div>
                 </div>
@@ -1145,6 +1251,12 @@ export function App() {
         onAggregateLocalGridMatches={loadAggregatedGridMatches}
         onSelectBuiltinMap={handleMapSwitch}
         onUploadGridFiles={handleUploadGridFiles}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        lang={lang}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );
