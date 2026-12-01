@@ -13,6 +13,7 @@ import {
 import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
 import {
   buildWalkabilityMaskFromImage,
+  buildWallContourCanvas,
   castLosCone,
   castSingleLosRay,
   computeRotateEstimate,
@@ -555,6 +556,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const activeShapeRef = useRef<DrawShape | null>(null);
     const mapImagesRef = useRef<Partial<Record<MapId, HTMLImageElement>>>({});
     const walkMasksRef = useRef<Partial<Record<MapId, WalkabilityMask>>>({});
+    const wallContoursRef = useRef<Partial<Record<MapId, HTMLCanvasElement>>>({});
 
     useEffect(() => {
       const existing = mapImagesRef.current[mapId];
@@ -562,7 +564,11 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         if (existing.complete && existing.naturalWidth > 0) {
           if (!walkMasksRef.current[mapId]) {
             const m = buildWalkabilityMaskFromImage(existing, 256);
-            if (m) walkMasksRef.current[mapId] = m;
+            if (m) {
+              walkMasksRef.current[mapId] = m;
+              const contour = buildWallContourCanvas(m);
+              if (contour) wallContoursRef.current[mapId] = contour;
+            }
           }
           setMapImageVersion((v) => v + 1);
         }
@@ -571,7 +577,11 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const img = new Image();
       img.onload = () => {
         const m = buildWalkabilityMaskFromImage(img, 256);
-        if (m) walkMasksRef.current[mapId] = m;
+        if (m) {
+          walkMasksRef.current[mapId] = m;
+          const contour = buildWallContourCanvas(m);
+          if (contour) wallContoursRef.current[mapId] = contour;
+        }
         setMapImageVersion((v) => v + 1);
       };
       img.src = `${import.meta.env.BASE_URL}maps/${mapId}.png`;
@@ -693,11 +703,20 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       // Official Riot Games top-down minimap PNG inside centered square viewport
       if (mapImg && mapImg.complete && mapImg.naturalWidth > 0) {
         ctx.save();
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = 0.92;
         if ('filter' in ctx) {
-          ctx.filter = 'brightness(0.84) contrast(1.14) saturate(0.82)';
+          ctx.filter = 'brightness(0.76) contrast(1.2) saturate(0.8)';
         }
         ctx.drawImage(mapImg, offsetX, offsetY, size, size);
+        ctx.restore();
+      }
+
+      // v2.3 Architectural Wall-Edge Blueprint Contour Glow
+      const contourCanvas = wallContoursRef.current[mapId];
+      if (contourCanvas) {
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(contourCanvas, offsetX, offsetY, size, size);
         ctx.restore();
       }
 
@@ -750,26 +769,61 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         }
       }
 
-      // Subtle bright site-letter badges (A, B, C) at official site (u, v)
+      // Subtle bright site-letter badges (A, B, C) + tactical plant zone perimeter rings
       for (const site of blueprint.sites) {
         const sx = offsetX + site.center.x * size;
         const sy = offsetY + site.center.y * size;
-        const badgeR = Math.max(12, size * 0.024);
+        const badgeR = Math.max(11, size * 0.022);
+        const zoneR = Math.max(26, size * 0.056);
 
         ctx.save();
-        ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+        // Dashed tactical plant perimeter circle
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.2)';
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.035)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, zoneR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.52)';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(sx, sy, badgeR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
         ctx.font = `800 ${Math.round(badgeR * 1.1)}px Inter, system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(site.label, sx, sy + 0.5);
+        ctx.restore();
+      }
+
+      // v2.3 Uncaptured Contested Ultimate Orb Resource Markers (under players)
+      for (const orb of round.orbCaptures ?? []) {
+        if (currentTime >= orb.t) continue;
+        const ox = offsetX + orb.x * size;
+        const oy = offsetY + orb.y * size;
+        const pulse = 1 + Math.sin(currentTime * 4) * 0.16;
+        ctx.save();
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.25)';
+        ctx.strokeStyle = 'rgba(216, 180, 254, 0.9)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 6.5 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F3E8FF';
+        ctx.font = '800 7.5px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('◆', ox, oy + 0.5);
         ctx.restore();
       }
 
@@ -1410,6 +1464,32 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
           ctx.fillText(`LKP ${state.playerName} (${state.lkpAgeSec}s)`, gx, gy + 15);
         }
+        ctx.restore();
+      }
+
+      // Foreground +1 ULT orb capture pings (always above player tokens so never occluded)
+      for (const orb of round.orbCaptures ?? []) {
+        const dt = currentTime - orb.t;
+        if (dt < 0 || dt > 4.5) continue;
+        const alpha = Math.max(0.3, 1 - dt / 4.5);
+        const ox = offsetX + orb.x * size;
+        const oy = offsetY + orb.y * size;
+        const txt = `◆ +1 ULT · ${orb.playerName}`;
+        ctx.save();
+        ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
+        const tw = ctx.measureText(txt).width + 10;
+        const py = Math.max(10, oy - 26);
+        ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.94})`;
+        ctx.strokeStyle = `rgba(216, 180, 254, ${alpha * 0.9})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(ox - tw / 2, py, tw, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = `rgba(243, 232, 255, ${alpha})`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, ox, py + 7.5);
         ctx.restore();
       }
 
@@ -2078,6 +2158,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         <span className="legend-item">
           <span className="legend-swatch swatch-molly" />
           <span>{lang === 'zh' ? '燃烧' : 'Molly'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-contested" />
+          <span>{lang === 'zh' ? '交锋前线' : 'Contested'}</span>
+        </span>
+        <span className="legend-item">
+          <span className="legend-swatch swatch-orb" />
+          <span>{lang === 'zh' ? '大招球' : 'Ult Orb'}</span>
         </span>
         <span className="legend-item">
           <span className="legend-swatch swatch-spike" />

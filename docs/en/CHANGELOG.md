@@ -129,3 +129,11 @@
   - Added the **`Territory`** toggle in the docked toolbar and live **`C9 XX% / OPP YY%`** ownership pill in the Tactical Reasoning Ribbon (live-verified R8 `0:15.0`: `C9 44% / OPP 40%` with Market & B-Main choke glowing amber contested).
 - Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.3` · Round 4/10) focus:** **Broadcast War-Room Map Visual Redesign & Label De-Clutter Pass** — crisp architectural wall-edge contour glow, hatched Site Plant boundaries, live Ultimate Orb resource markers (showing contested vs captured state), `Contested` legend swatch, and sharper nameplate anti-collision.
+
+
+## v2.3 — Broadcast War-Room Map Blueprint Redesign & Ultimate Orb Resources (Audited & Archived · Round 4/10)
+- Added `buildWallContourCanvas` (`src/engine/losEngine.ts`) to extract a crisp `256×256` luminous architectural wall-edge contour layer directly from official Riot minimap masks over a high-contrast dark tactical base.
+- Added dashed Site Plant perimeter rings around bombsites and live **Ultimate Orb resource markers** (pulsing uncaptured diamond → foreground `◆ +1 ULT · Player` capture badge + `ORB` event log entry), plus expanded the single-row Legend Strip with `Contested` and `Ult Orb` swatches.
+- Immediately resolved visual audit findings by rendering `+1 ULT` capture pings in the foreground above player tokens and matching swatch dimensions.
+- Verified **44/44 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.4` · Round 5/10) focus:** **Head-Coach Live Review Film Room** — instant interrupt-and-bookmark (`B` hotkey / toolbar button), tactical tags (`Over-Rotation`, `Crossfire Broken`, `Lurk Value`, `Op Punish`, `Spacing Error`, `Post-Plant`), auto-attached frame snapshot, 1-click seek-back, and Markdown Coaching Dossier export.

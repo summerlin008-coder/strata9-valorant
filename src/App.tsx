@@ -539,6 +539,18 @@ export function App() {
       });
     });
 
+    (currentRound.orbCaptures ?? []).forEach((orb, idx) => {
+      items.push({
+        id: `orb-${idx}`,
+        t: orb.t,
+        kind: 'ability',
+        team: orb.team,
+        title: `${orb.playerName} (+1 ULT)`,
+        detail: `ULTIMATE ORB · ${orb.zone}`,
+        badge: 'ORB',
+      });
+    });
+
     return items.sort((a, b) => a.t - b.t);
   }, [currentRound]);
 
@@ -582,7 +594,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.2</span>
+              <span className="version-pill">v2.3</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz

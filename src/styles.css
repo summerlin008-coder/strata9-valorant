@@ -3082,3 +3082,22 @@ body,
 .terr-sep {
   color: var(--text-muted);
 }
+
+
+/* v2.3 War-Room Legend Swatches */
+.swatch-contested {
+  width: 8px;
+  height: 8px;
+  background: rgba(251, 191, 36, 0.55);
+  border: 1px solid #fbbf24;
+  border-radius: 2px;
+}
+
+.swatch-orb {
+  width: 7px;
+  height: 7px;
+  background: rgba(192, 132, 252, 0.5);
+  border: 1px solid #d8b4fe;
+  transform: rotate(45deg);
+  border-radius: 1px;
+}

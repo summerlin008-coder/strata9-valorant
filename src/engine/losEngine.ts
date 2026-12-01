@@ -60,6 +60,44 @@ export function buildWalkabilityMaskFromImage(
   return { width: gridSize, height: gridSize, data };
 }
 
+/**
+ * Generates an offscreen architectural wall-edge blueprint contour canvas
+ * highlighting every corridor/wall boundary cleanly for broadcast clarity.
+ */
+export function buildWallContourCanvas(mask: WalkabilityMask): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const { width, height, data } = mask;
+  const off = document.createElement('canvas');
+  off.width = width;
+  off.height = height;
+  const ctx = off.getContext('2d');
+  if (!ctx) return null;
+
+  const img = ctx.createImageData(width, height);
+  const out = img.data;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const idx = y * width + x;
+      if (data[idx] !== 1) continue;
+      // Floor pixel directly bordering a wall pixel -> crisp blueprint edge
+      if (
+        data[idx - 1] === 0 ||
+        data[idx + 1] === 0 ||
+        data[idx - width] === 0 ||
+        data[idx + width] === 0
+      ) {
+        const p = idx * 4;
+        out[p] = 148;
+        out[p + 1] = 210;
+        out[p + 2] = 255;
+        out[p + 3] = 135;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return off;
+}
+
 export function isWalkableNorm(mask: WalkabilityMask, u: number, v: number): boolean {
   if (u < 0 || u > 1 || v < 0 || v > 1) return false;
   const ix = Math.min(mask.width - 1, Math.max(0, Math.floor(u * mask.width)));
