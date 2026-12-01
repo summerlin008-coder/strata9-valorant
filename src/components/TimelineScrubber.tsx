@@ -1,4 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  classifyRoundTags,
+  countRoundFilters,
+  matchesRoundFilter,
+  type RoundFilterKind,
+} from '../engine/roundFilter';
 import {
   sampleWinProbAt,
   type TurningPoint,
@@ -57,6 +63,25 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const round = rounds[selectedRoundIndex];
   const duration = round ? Math.max(1, round.durationSec) : 1;
   const pct = Math.max(0, Math.min(100, (currentTime / duration) * 100));
+  const [roundFilter, setRoundFilter] = useState<RoundFilterKind>('all');
+  const activePillRef = useRef<HTMLButtonElement | null>(null);
+
+  const roundTagsByIndex = useMemo(() => rounds.map((r) => classifyRoundTags(r)), [rounds]);
+  const filterCounts = useMemo(() => countRoundFilters(rounds), [rounds]);
+
+  // Reset filter when a different match loads
+  useEffect(() => {
+    setRoundFilter('all');
+  }, [rounds.length]);
+
+  // Smoothly center the active round pill whenever selectedRoundIndex changes (e.g. Top Drama / Proof Jump)
+  useEffect(() => {
+    activePillRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }, [selectedRoundIndex, roundFilter]);
 
   const currentWpPct = useMemo(
     () => Math.round(sampleWinProbAt(winProbCurve, currentTime) * 100),
@@ -309,40 +334,82 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         )}
       </div>
 
-      {/* Bottom Row: Round Selector Pills */}
-      <div className="round-pills">
-        {rounds.map((r, idx) => {
-          const active = idx === selectedRoundIndex;
-          const isClimax = idx === topClimaxRoundIndex;
-          const winnerClass = r.winner === 'C9' ? 'win-c9' : 'win-opp';
-          return (
-            <button
-              key={r.roundNumber}
-              type="button"
-              className={`round-pill ${winnerClass} ${active ? 'active' : ''} ${isClimax ? 'is-climax' : ''}`}
-              onClick={() => onSelectRound(idx)}
-              title={`Round ${r.roundNumber} · Winner: ${r.winner} (${r.winReason})`}
-            >
-              <span className="pill-num mono">
-                {isClimax ? '★' : ''}R{r.roundNumber}
-              </span>
-              <span className="pill-eco">
-                {lang === 'zh'
-                  ? r.oppEconomy === 'pistol'
-                    ? '手枪'
-                    : r.oppEconomy === 'eco'
-                      ? '经济'
-                      : r.oppEconomy === 'force'
-                        ? '强起'
-                        : '长枪'
-                  : r.oppEconomy.toUpperCase()}
-              </span>
-              <span className="pill-score mono">
-                {r.c9ScoreAfter}-{r.oppScoreAfter}
-              </span>
-            </button>
-          );
-        })}
+      {/* Bottom Row: Smart Round Filter Strip + Auto-Scrolling Round Selector Pills */}
+      <div className="round-pills-bar">
+        <div className="round-filter-group" role="group" aria-label="Round filter">
+          {(
+            [
+              { id: 'all', en: 'ALL', zh: '全部' },
+              { id: 'heavy', en: 'OP', zh: '重枪' },
+              { id: 'full', en: 'FULL', zh: '长枪' },
+              { id: 'clutch', en: '1vX', zh: '残局' },
+              { id: 'c9win', en: 'C9 W', zh: 'C9胜' },
+            ] as { id: RoundFilterKind; en: string; zh: string }[]
+          ).map((f) => {
+            const cnt = filterCounts[f.id];
+            if (f.id !== 'all' && cnt === 0) return null;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                className={`rf-chip mono ${roundFilter === f.id ? 'active' : ''}`}
+                onClick={() => setRoundFilter(f.id)}
+              >
+                {lang === 'zh' ? f.zh : f.en}
+                <span className="rf-cnt">{cnt}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="round-pills">
+          {rounds.map((r, idx) => {
+            const tags = roundTagsByIndex[idx];
+            if (tags && !matchesRoundFilter(tags, roundFilter)) return null;
+            const active = idx === selectedRoundIndex;
+            const isClimax = idx === topClimaxRoundIndex;
+            const winnerClass = r.winner === 'C9' ? 'win-c9' : 'win-opp';
+            const reasonZh =
+              r.winReason === 'spike-defused'
+                ? '拆包获胜'
+                : r.winReason === 'spike-detonated'
+                  ? '引爆获胜'
+                  : '全歼获胜';
+            return (
+              <button
+                key={r.roundNumber}
+                ref={active ? activePillRef : undefined}
+                type="button"
+                className={`round-pill ${winnerClass} ${active ? 'active' : ''} ${isClimax ? 'is-climax' : ''}`}
+                onClick={() => onSelectRound(idx)}
+                title={
+                  lang === 'zh'
+                    ? `第 ${r.roundNumber} 回合 · ${r.winner === 'C9' ? c9Name : oppName} 胜（${reasonZh}）· ${r.kills.length} 击杀${tags?.hasHeavyWeapon ? ' · 含重枪/狙击' : ''}`
+                    : `Round ${r.roundNumber} · Winner: ${r.winner === 'C9' ? c9Name : oppName} (${r.winReason}) · ${r.kills.length} kills${tags?.hasHeavyWeapon ? ' · Op/Odin' : ''}`
+                }
+              >
+                <span className="pill-num mono">
+                  {isClimax ? '★' : ''}R{r.roundNumber}
+                  {tags?.hasHeavyWeapon && <span className="pill-op-dot" />}
+                </span>
+                <span className="pill-eco">
+                  {lang === 'zh'
+                    ? r.oppEconomy === 'pistol'
+                      ? '手枪'
+                      : r.oppEconomy === 'eco'
+                        ? '经济'
+                        : r.oppEconomy === 'force'
+                          ? '强起'
+                          : '长枪'
+                    : r.oppEconomy.toUpperCase()}
+                </span>
+                <span className="pill-score mono">
+                  {r.c9ScoreAfter}-{r.oppScoreAfter}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

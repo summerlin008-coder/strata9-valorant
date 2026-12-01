@@ -207,3 +207,9 @@
 - Shipped `src/engine/storyNarration.ts` and `src/engine/storyNarration.test.ts` (**14 suites / 52/52 Vitest PASS**): renders a calm, zero-layout-jump single-line play-by-play narrative in **`Clean`** mode automatically tracking Defuses, Fake Defuses, First Bloods, `1vX` Clutches, Post-Plant countdowns, Ultimate Orb captures, Utility bursts, and Operator watches (bilingual `EN / 中文`).
 - Upgraded the `?` overlay into **Quick-Start Guide & Film-Room Shortcuts** featuring a 3-step visual workflow (`01 Read Round & Roles → 02 Scout Util & Operator → 03 Sketch & Export Dossier`) above all 12 hotkeys.
 - Verified **52/52 Vitest PASS**, **0 build errors**, `verify:license` PASS.
+
+
+## v3.3 — Smart Round Filters (`ALL | OP | FULL | 1vX | C9 W`) & Active-Pill Auto-Scroll (Archived)
+- Shipped `src/engine/roundFilter.ts` and `src/engine/roundFilter.test.ts` (**15 suites / 54/54 Vitest PASS**), embedding zero-vertical-overhead smart round filter chips (`ALL / OP / FULL / 1vX / C9 W` with live counts) directly beside the round selector strip.
+- Added golden Operator/Odin micro-dots, rich bilingual tooltips, and smooth `scrollIntoView` centering whenever `★ Top Drama` or `Jump to Proof` switches rounds across 22R–44R matches.
+- Verified **54/54 Vitest PASS**, **0 build errors**, `verify:license` PASS.

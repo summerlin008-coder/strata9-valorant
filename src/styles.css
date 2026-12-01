@@ -3918,3 +3918,68 @@ body,
   line-height: 1.4;
   color: var(--text-secondary);
 }
+
+
+/* v3.3 Smart Round Filters & Auto-Scrolling Round Strip */
+.round-pills-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.round-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-root);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.rf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.12s ease;
+}
+
+.rf-chip:hover {
+  color: var(--text-primary);
+}
+
+.rf-chip.active {
+  background: rgba(0, 174, 239, 0.16);
+  color: #38bdf8;
+}
+
+.rf-cnt {
+  opacity: 0.72;
+  font-size: 9px;
+}
+
+.round-pills-bar .round-pills {
+  flex: 1;
+  min-width: 0;
+}
+
+.pill-op-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #facc15;
+  margin-left: 3px;
+  vertical-align: middle;
+}
