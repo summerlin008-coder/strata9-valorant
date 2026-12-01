@@ -62,6 +62,12 @@ export interface DrawShape {
 export interface TacticalMapCanvasHandle {
   setHeatmaps: (next: Record<HeatmapLayer, boolean>) => void;
   setWhiteboard: (on: boolean, shapes?: DrawShape[]) => void;
+  setPovMode: (mode: PovMode) => void;
+  cyclePovMode: () => void;
+  toggleTactics: () => void;
+  toggleTerritory: () => void;
+  toggleRuler: () => void;
+  toggleWhiteboard: () => void;
   pinSnapshot: () => void;
   captureSnapshotDataUrl: () => string | null;
 }
@@ -1712,6 +1718,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           setShapes(nextShapes);
         }
       },
+      setPovMode: (mode) => setPovMode(mode),
+      cyclePovMode: () =>
+        setPovMode((prev) => (prev === 'ALL' ? 'C9' : prev === 'C9' ? 'OPP' : 'ALL')),
+      toggleTactics: () => setTacticsOn((prev) => !prev),
+      toggleTerritory: () => setTerritoryOn((prev) => !prev),
+      toggleRuler: () => handleToggleRuler(),
+      toggleWhiteboard: () => handleToggleWhiteboard(),
       pinSnapshot: () => handlePinToBrief(),
       captureSnapshotDataUrl: () => captureSnapshotDataUrl(),
     }),

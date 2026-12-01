@@ -92,12 +92,13 @@ body,
   flex: 1;
 }
 
-.brand-group > div {
+.brand-group > div:not(.brand-logo) {
   min-width: 0;
   flex: 1;
 }
 
 .brand-logo {
+  flex: 0 0 32px;
   width: 32px;
   height: 32px;
   flex-shrink: 0;

@@ -1,12 +1,16 @@
 import type {
+  AbilityCategory,
   AbilityEvent,
   AgentRole,
+  DefuseAttemptEvent,
   EconomyType,
   KillEvent,
   MatchSeries,
+  OrbCaptureEvent,
   PlayerSample,
   RoundData,
   SpikeEvent,
+  StaminaMode,
   TacticalPhase,
   TeamId,
   TelemetryTick,
@@ -67,6 +71,41 @@ function sampleWaypoints(waypoints: Waypoint[], t: number): { x: number; y: numb
   return { x: last.x, y: last.y, aimRad: last.aimRad ?? 0 };
 }
 
+function classifyDemoAbility(
+  type: AbilityEvent['type'],
+  agent: string
+): { abilityId: string; abilityName: string; category: AbilityCategory } {
+  if (type === 'smoke') {
+    if (agent === 'Viper') return { abilityId: 'poison-cloud', abilityName: 'Poison Cloud', category: 'smoke' };
+    return { abilityId: 'dark-cover', abilityName: 'Dark Cover', category: 'smoke' };
+  }
+  if (type === 'recon') {
+    if (agent === 'Breach') return { abilityId: 'fault-line', abilityName: 'Fault Line', category: 'recon' };
+    if (agent === 'KAY/O') return { abilityId: 'zero-point', abilityName: 'ZERO/point', category: 'recon' };
+    return { abilityId: 'recon-bolt', abilityName: 'Recon Bolt', category: 'recon' };
+  }
+  if (type === 'flash') {
+    if (agent === 'Breach') return { abilityId: 'flashpoint', abilityName: 'Flashpoint', category: 'flash' };
+    return { abilityId: 'flash-drive', abilityName: 'FLASH/drive', category: 'flash' };
+  }
+  if (type === 'molly') {
+    if (agent === 'Killjoy') return { abilityId: 'nanoswarm', abilityName: 'Nanoswarm', category: 'placeable' };
+    return { abilityId: 'frag-ment', abilityName: 'FRAG/ment', category: 'stall' };
+  }
+  return { abilityId: 'barrier-orb', abilityName: 'Barrier Orb', category: 'placeable' };
+}
+
+function estimateWeaponCost(weapon: string): number {
+  const w = weapon.toLowerCase();
+  if (w.includes('operator')) return 4700;
+  if (w.includes('odin')) return 3200;
+  if (w.includes('vandal') || w.includes('phantom')) return 2900;
+  if (w.includes('spectre') || w.includes('bulldog')) return 1850;
+  if (w.includes('sheriff')) return 800;
+  if (w.includes('ghost') || w.includes('frenzy')) return 500;
+  return 0;
+}
+
 function buildRound(params: {
   roundNumber: number;
   durationSec: number;
@@ -91,15 +130,152 @@ function buildRound(params: {
   const ticks: TelemetryTick[] = [];
   const step = 0.5;
   const plantTime = params.spikeEvents.find((s) => s.type === 'planted')?.t ?? Infinity;
+  const scriptByName = new Map<string, PlayerScript>();
+  params.scripts.forEach((s) => scriptByName.set(s.meta.name, s));
+
+  // Assign authentic Operator / Odin heavy-weapon loadouts on full-buy pro rounds
+  const effectiveWeaponByPlayer = new Map<string, string>();
+  for (const s of params.scripts) {
+    let w = s.weapon;
+    const teamEcon = s.meta.team === 'C9' ? params.c9Economy : params.oppEconomy;
+    if (teamEcon === 'full') {
+      if (
+        s.meta.role === 'Duelist' &&
+        ((s.meta.team === 'C9' && (params.roundNumber === 3 || params.roundNumber === 5 || params.roundNumber === 8)) ||
+          (s.meta.team === 'OPP' && (params.roundNumber === 3 || params.roundNumber === 5 || params.roundNumber === 7)))
+      ) {
+        w = 'Operator';
+      } else if (
+        s.meta.agent === 'Sova' &&
+        ((s.meta.team === 'C9' && (params.roundNumber === 4 || params.roundNumber === 7)) ||
+          (s.meta.team === 'OPP' && params.roundNumber === 4))
+      ) {
+        w = 'Odin';
+      }
+    }
+    effectiveWeaponByPlayer.set(s.meta.id, w);
+  }
+
+  // Enrich abilities with exact 3D cast-origin rays & Category 1 metadata
+  const enrichedAbilities: AbilityEvent[] = params.abilities.map((ab) => {
+    const caster = scriptByName.get(ab.playerName);
+    const castPos = caster ? sampleWaypoints(caster.waypoints, ab.t) : { x: ab.x, y: ab.y, aimRad: 0 };
+    const dx = ab.x - castPos.x;
+    const dy = ab.y - castPos.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const meta = classifyDemoAbility(ab.type, ab.agent);
+    return {
+      ...ab,
+      abilityId: ab.abilityId ?? meta.abilityId,
+      abilityName: ab.abilityName ?? meta.abilityName,
+      category: ab.category ?? meta.category,
+      castX: castPos.x,
+      castY: castPos.y,
+      viewX: dx / len,
+      viewY: dy / len,
+      viewZ: 0.14,
+      inferredLanding: true,
+      supplementQuality: 'ok',
+    };
+  });
+
+  // Inject authentic pre-round Sentinel Placeable setups (Killjoy Turret / Cypher Trapwire)
+  // Positioned at each Sentinel's anchor/flank coordinate (never A-Main, keeping scouting tests exact)
+  for (const s of params.scripts) {
+    if (s.meta.role !== 'Sentinel') continue;
+    const anchorPos = sampleWaypoints(s.waypoints, 7.5);
+    const castPos = sampleWaypoints(s.waypoints, 4.5);
+    const isC9 = s.meta.team === 'C9';
+    const isDef = (isC9 && params.c9Side === 'DEF') || (!isC9 && params.c9Side === 'ATK');
+    const isCypher = s.meta.agent === 'Cypher';
+    const zoneLabel = isDef ? (anchorPos.y > 0.55 ? 'B-Site' : 'A-Site') : 'B-Lobby';
+    enrichedAbilities.push({
+      id: `r${params.roundNumber}-${s.meta.id}-setup`,
+      t: 0,
+      duration: 38,
+      team: s.meta.team,
+      agent: s.meta.agent,
+      playerName: s.meta.name,
+      type: 'wall',
+      x: anchorPos.x,
+      y: anchorPos.y,
+      radius: 0.026,
+      zone: zoneLabel,
+      abilityId: isCypher ? 'trapwire' : 'turret',
+      abilityName: isCypher ? 'Trapwire' : 'Turret',
+      category: 'placeable',
+      castX: castPos.x,
+      castY: castPos.y,
+      viewX: Math.cos(anchorPos.aimRad),
+      viewY: Math.sin(anchorPos.aimRad),
+      viewZ: -0.08,
+      inferredLanding: true,
+      preRoundSetup: true,
+      supplementQuality: 'ok',
+    });
+  }
+
+  // Sort abilities cleanly
+  enrichedAbilities.sort((a, b) => a.t - b.t);
+
+  // Derive realistic Ultimate Orb capture on longer rounds (t ≈ 10.5s)
+  const orbCaptures: OrbCaptureEvent[] = [];
+  if (params.durationSec >= 40) {
+    const orbTeam: TeamId = params.roundNumber % 2 === 1 ? 'OPP' : 'C9';
+    const orbPicker = params.scripts.find(
+      (s) => s.meta.team === orbTeam && (s.meta.role === 'Initiator' || s.meta.role === 'Controller')
+    );
+    if (orbPicker && (orbPicker.deathTime === undefined || orbPicker.deathTime > 12)) {
+      const orbPos = sampleWaypoints(orbPicker.waypoints, 10.5);
+      orbCaptures.push({
+        t: 10.5,
+        team: orbTeam,
+        playerName: orbPicker.meta.name,
+        x: orbPos.x,
+        y: orbPos.y,
+        zone: orbPos.y > 0.55 ? 'B-Main' : 'A-Main',
+      });
+    }
+  }
+
+  // Derive realistic Fake Defuse → Stick Defuse sequence on spike-defused rounds
+  const defuseAttempts: DefuseAttemptEvent[] = [];
+  const defuseEv = params.spikeEvents.find((s) => s.type === 'defused');
+  if (defuseEv && defuseEv.t > 12) {
+    const defTeam: TeamId = params.c9Side === 'DEF' ? 'C9' : 'OPP';
+    defuseAttempts.push(
+      { t: Number((defuseEv.t - 10.5).toFixed(1)), type: 'begin', playerName: defuseEv.playerName, team: defTeam },
+      { t: Number((defuseEv.t - 8.2).toFixed(1)), type: 'stop', playerName: defuseEv.playerName, team: defTeam },
+      { t: Number((defuseEv.t - 7.0).toFixed(1)), type: 'begin', playerName: defuseEv.playerName, team: defTeam },
+      { t: Number((defuseEv.t - 3.5).toFixed(1)), type: 'half', playerName: defuseEv.playerName, team: defTeam },
+      { t: defuseEv.t, type: 'complete', playerName: defuseEv.playerName, team: defTeam }
+    );
+  }
+
+  // Track previous tick positions to compute realistic speedMps & staminaMode
+  const prevPosById = new Map<string, { x: number; y: number }>();
 
   for (let t = 0; t <= params.durationSec; t = Number((t + step).toFixed(2))) {
     const players: PlayerSample[] = params.scripts.map((s) => {
       const isDead = s.deathTime !== undefined && t >= s.deathTime;
       const pos = sampleWaypoints(s.waypoints, Math.min(t, s.deathTime ?? t));
+      const prev = prevPosById.get(s.meta.id) ?? pos;
+      prevPosById.set(s.meta.id, pos);
+
+      const distNorm = Math.hypot(pos.x - prev.x, pos.y - prev.y);
+      const speedMps = isDead ? 0 : Number(((distNorm * 142) / step).toFixed(2));
+      const staminaMode: StaminaMode =
+        speedMps < 0.4 ? 'still' : speedMps < 3.8 ? 'walk' : speedMps < 6.0 ? 'run' : 'knife';
+
       let hp = isDead ? 0 : 100;
       if (!isDead && s.deathTime !== undefined && s.deathTime - t <= 3.5) {
         hp = Math.max(22, Math.round(100 - (3.5 - (s.deathTime - t)) * 20));
       }
+
+      const weapon = effectiveWeaponByPlayer.get(s.meta.id) ?? s.weapon;
+      const spentCharges = enrichedAbilities.filter(
+        (ab) => ab.playerName === s.meta.name && ab.t <= t && !ab.preRoundSetup
+      ).length;
 
       return {
         id: s.meta.id,
@@ -112,8 +288,14 @@ function buildRound(params: {
         aimRad: pos.aimRad,
         hp,
         alive: !isDead,
-        weapon: s.weapon,
+        weapon,
         hasSpike: Boolean(s.hasSpike && !isDead && t < plantTime),
+        speedMps,
+        staminaMode,
+        loadoutValue: estimateWeaponCost(weapon) + 1000,
+        hasOperator: weapon === 'Operator',
+        hasOdin: weapon === 'Odin',
+        abilityCharges: Math.max(0, 4 - spentCharges),
       };
     });
 
@@ -137,9 +319,11 @@ function buildRound(params: {
     playbookTagZh: params.playbookTagZh,
     phases: params.phases,
     ticks,
-    abilities: [...params.abilities].sort((a, b) => a.t - b.t),
+    abilities: enrichedAbilities,
     kills: [...params.kills].sort((a, b) => a.t - b.t),
     spikeEvents: [...params.spikeEvents].sort((a, b) => a.t - b.t),
+    orbCaptures,
+    defuseAttempts,
   };
 }
 
@@ -151,6 +335,8 @@ export const ASCENT_SERIES: MatchSeries = {
   oppTeamName: 'Vortex Esports',
   tournament: 'VCT Americas — Week 3',
   date: '2026-03-14',
+  sampleRateHz: 2,
+  hasAbilitySupplement: true,
   rounds: [
   buildRound({"roundNumber":1,"durationSec":52,"c9Side":"DEF","winner":"C9","winReason":"spike-defused","c9ScoreAfter":1,"oppScoreAfter":0,"c9Economy":"pistol","oppEconomy":"pistol","c9LoadoutValue":4100,"oppLoadoutValue":4050,"targetSite":"A","playbookTagEn":"1-3-1 Default → A-Split","playbookTagZh":"1-3-1 默认控图 → A 点夹击","phases":[{"startSec":0,"endSec":18,"code":"DEFAULT","labelEn":"1-3-1 DEFAULT","labelZh":"1-3-1 默认"},{"startSec":18,"endSec":28,"code":"CONTROL","labelEn":"MID → TREE","labelZh":"中路转树屋"},{"startSec":28,"endSec":38,"code":"EXECUTE","labelEn":"A-SPLIT EXECUTE","labelZh":"A 点夹击"},{"startSec":38,"endSec":52,"code":"RETAKE","labelEn":"C9 RETAKE","labelZh":"C9 回防拆包"}],"scripts":[{"meta":{"id":"c9-oxy","name":"OXY","team":"C9","agent":"Jett","role":"Duelist"},"weapon":"Ghost","deathTime":33,"waypoints":[{"t":0,"x":0.1289,"y":0.3945,"aimRad":0},{"t":0.33,"x":0.1523,"y":0.3945},{"t":0.64,"x":0.168,"y":0.3789},{"t":2.38,"x":0.168,"y":0.2539},{"t":2.69,"x":0.1836,"y":0.2383},{"t":3.46,"x":0.2383,"y":0.2383},{"t":3.76,"x":0.2539,"y":0.2227},{"t":4.64,"x":0.2539,"y":0.1602},{"t":4.79,"x":0.2617,"y":0.1523},{"t":6,"x":0.3477,"y":0.1445,"aimRad":0.2},{"t":24,"x":0.3477,"y":0.1445,"aimRad":0.2},{"t":30,"x":0.293,"y":0.1367,"aimRad":0.1}]},{"meta":{"id":"c9-xeppaa","name":"Xeppaa","team":"C9","agent":"Sova","role":"Initiator"},"weapon":"Classic","waypoints":[{"t":0,"x":0.1289,"y":0.4336,"aimRad":0},{"t":1.09,"x":0.1602,"y":0.3867},{"t":3.68,"x":0.168,"y":0.2539},{"t":3.89,"x":0.1758,"y":0.2461},{"t":5.12,"x":0.2383,"y":0.2383},{"t":5.33,"x":0.2461,"y":0.2305},{"t":7,"x":0.2461,"y":0.1445,"aimRad":0.3},{"t":23,"x":0.2461,"y":0.1445,"aimRad":0.3},{"t":28.9,"x":0.2539,"y":0.2852},{"t":29.23,"x":0.2617,"y":0.2852},{"t":29.56,"x":0.2695,"y":0.2852},{"t":29.88,"x":0.2773,"y":0.2852},{"t":30.35,"x":0.2852,"y":0.293},{"t":31,"x":0.2852,"y":0.3086,"aimRad":0},{"t":39,"x":0.2852,"y":0.3086,"aimRad":0},{"t":40.42,"x":0.3477,"y":0.2773},{"t":40.57,"x":0.3555,"y":0.2773},{"t":40.73,"x":0.3633,"y":0.2773},{"t":40.89,"x":0.3711,"y":0.2773},{"t":41.11,"x":0.3789,"y":0.2695},{"t":41.68,"x":0.3945,"y":0.2461},{"t":42.16,"x":0.3945,"y":0.2227},{"t":44,"x":0.3477,"y":0.1445,"aimRad":-0.2}]},{"meta":{"id":"c9-moose","name":"moose","team":"C9","agent":"Killjoy","role":"Sentinel"},"weapon":"Ghost","deathTime":41,"waypoints":[{"t":0,"x":0.1602,"y":0.457,"aimRad":0},{"t":3.7,"x":0.168,"y":0.6133},{"t":4.7,"x":0.1836,"y":0.6523},{"t":4.96,"x":0.1914,"y":0.6602},{"t":5.51,"x":0.2148,"y":0.6602},{"t":8,"x":0.2852,"y":0.7383,"aimRad":0.1},{"t":26,"x":0.2852,"y":0.7383,"aimRad":0.1},{"t":29.56,"x":0.2852,"y":0.6133},{"t":29.78,"x":0.2852,"y":0.6055},{"t":30,"x":0.2852,"y":0.5977},{"t":30.23,"x":0.2852,"y":0.5898},{"t":30.45,"x":0.2852,"y":0.582},{"t":32.69,"x":0.293,"y":0.5039},{"t":33,"x":0.3008,"y":0.4961,"aimRad":-1.4},{"t":33.77,"x":0.2617,"y":0.4883},{"t":34.07,"x":0.2461,"y":0.4883},{"t":34.49,"x":0.2305,"y":0.4727},{"t":35.17,"x":0.2148,"y":0.4414},{"t":35.38,"x":0.207,"y":0.4336},{"t":35.68,"x":0.1914,"y":0.4336},{"t":35.89,"x":0.1836,"y":0.4258},{"t":36.84,"x":0.168,"y":0.3789},{"t":37.15,"x":0.168,"y":0.3633},{"t":37.36,"x":0.1758,"y":0.3555},{"t":39.34,"x":0.2773,"y":0.3398},{"t":39.55,"x":0.2852,"y":0.332},{"t":40,"x":0.2852,"y":0.3086,"aimRad":-0.5}]},{"meta":{"id":"c9-v1c","name":"v1c","team":"C9","agent":"Omen","role":"Controller"},"weapon":"Ghost","waypoints":[{"t":0,"x":0.1133,"y":0.4883,"aimRad":0},{"t":2.78,"x":0.1914,"y":0.4336},{"t":3.24,"x":0.207,"y":0.4336},{"t":4.21,"x":0.2305,"y":0.457},{"t":4.66,"x":0.2305,"y":0.4727},{"t":5.31,"x":0.2461,"y":0.4883},{"t":6.68,"x":0.293,"y":0.4883},{"t":7,"x":0.3008,"y":0.4961,"aimRad":0},{"t":25,"x":0.3008,"y":0.4961,"aimRad":0},{"t":26.17,"x":0.2617,"y":0.4883},{"t":26.63,"x":0.2461,"y":0.4883},{"t":27.93,"x":0.2148,"y":0.457},{"t":28.38,"x":0.2148,"y":0.4414},{"t":28.71,"x":0.207,"y":0.4336},{"t":31,"x":0.1289,"y":0.4336,"aimRad":-0.8},{"t":32.25,"x":0.1602,"y":0.3867},{"t":35.2,"x":0.168,"y":0.2539},{"t":35.45,"x":0.1758,"y":0.2461},{"t":36.85,"x":0.2383,"y":0.2383},{"t":37.09,"x":0.2461,"y":0.2305},{"t":39,"x":0.2461,"y":0.1445,"aimRad":0.1},{"t":47,"x":0.3477,"y":0.1445,"aimRad":0.3}]},{"meta":{"id":"c9-mitch","name":"mitch","team":"C9","agent":"KAY/O","role":"Initiator"},"weapon":"Classic","deathTime":26,"waypoints":[{"t":0,"x":0.168,"y":0.4023,"aimRad":0},{"t":0.78,"x":0.168,"y":0.3633},{"t":1,"x":0.1758,"y":0.3555},{"t":3.06,"x":0.2773,"y":0.3398},{"t":3.5,"x":0.293,"y":0.3242},{"t":3.81,"x":0.293,"y":0.3086},{"t":4.04,"x":0.3008,"y":0.3008},{"t":5.03,"x":0.3477,"y":0.2852},{"t":5.18,"x":0.3555,"y":0.2852},{"t":5.34,"x":0.3633,"y":0.2852},{"t":5.49,"x":0.3711,"y":0.2852},{"t":5.65,"x":0.3789,"y":0.2852},{"t":6,"x":0.3945,"y":0.293,"aimRad":0.4},{"t":22,"x":0.3945,"y":0.293,"aimRad":0.4},{"t":23.19,"x":0.4102,"y":0.3242},{"t":23.56,"x":0.418,"y":0.332},{"t":23.83,"x":0.4258,"y":0.332},{"t":24.09,"x":0.4336,"y":0.332},{"t":24.36,"x":0.4414,"y":0.332},{"t":24.62,"x":0.4492,"y":0.332},{"t":25,"x":0.457,"y":0.3398,"aimRad":0.6}]},{"meta":{"id":"opp-kairo","name":"Kairo","team":"OPP","agent":"Jett","role":"Duelist"},"weapon":"Ghost","hasSpike":true,"deathTime":43,"waypoints":[{"t":0,"x":0.8242,"y":0.5039,"aimRad":3.141592653589793},{"t":3.59,"x":0.7617,"y":0.3477},{"t":4.06,"x":0.7461,"y":0.332},{"t":5.89,"x":0.6602,"y":0.332},{"t":6.13,"x":0.6523,"y":0.3242},{"t":6.79,"x":0.6523,"y":0.293},{"t":7.63,"x":0.6211,"y":0.2695},{"t":8,"x":0.6055,"y":0.2617,"aimRad":-2.6},{"t":24,"x":0.6055,"y":0.2617,"aimRad":-2.6},{"t":26.31,"x":0.5273,"y":0.2617},{"t":26.54,"x":0.5195,"y":0.2617},{"t":26.77,"x":0.5117,"y":0.2617},{"t":27,"x":0.5039,"y":0.2617},{"t":27.32,"x":0.4961,"y":0.2539},{"t":29,"x":0.4805,"y":0.1992,"aimRad":-2.8},{"t":30.33,"x":0.4805,"y":0.1602},{"t":30.71,"x":0.4727,"y":0.1523},{"t":35,"x":0.3477,"y":0.1445,"aimRad":2.9},{"t":43,"x":0.3477,"y":0.1445,"aimRad":2.9}]},{"meta":{"id":"opp-nox","name":"Nox","team":"OPP","agent":"Sova","role":"Initiator"},"weapon":"Classic","deathTime":45,"waypoints":[{"t":0,"x":0.8164,"y":0.5508,"aimRad":3.141592653589793},{"t":3.25,"x":0.7617,"y":0.3477},{"t":3.59,"x":0.7461,"y":0.332},{"t":4.92,"x":0.6602,"y":0.332},{"t":5.09,"x":0.6523,"y":0.3242},{"t":5.57,"x":0.6523,"y":0.293},{"t":5.74,"x":0.6445,"y":0.2852},{"t":7.59,"x":0.5273,"y":0.2617},{"t":7.71,"x":0.5195,"y":0.2617},{"t":7.83,"x":0.5117,"y":0.2617},{"t":7.95,"x":0.5039,"y":0.2617},{"t":8.12,"x":0.4961,"y":0.2539},{"t":9,"x":0.4805,"y":0.1992,"aimRad":-2.8},{"t":25,"x":0.4805,"y":0.1992,"aimRad":-2.8},{"t":26.56,"x":0.4805,"y":0.1602},{"t":27,"x":0.4727,"y":0.1523},{"t":32,"x":0.3477,"y":0.1445,"aimRad":3},{"t":44,"x":0.3477,"y":0.1445,"aimRad":3}]},{"meta":{"id":"opp-vex","name":"Vex","team":"OPP","agent":"Omen","role":"Controller"},"weapon":"Ghost","deathTime":39,"waypoints":[{"t":0,"x":0.8633,"y":0.5664,"aimRad":3.141592653589793},{"t":2.85,"x":0.7617,"y":0.4492},{"t":4.71,"x":0.7617,"y":0.3477},{"t":4.92,"x":0.7539,"y":0.3398},{"t":6.21,"x":0.6836,"y":0.3398},{"t":6.41,"x":0.6758,"y":0.3477},{"t":7,"x":0.668,"y":0.3789,"aimRad":-2.9},{"t":15,"x":0.668,"y":0.3789,"aimRad":-2.9},{"t":16.25,"x":0.6445,"y":0.4102},{"t":20,"x":0.5273,"y":0.4102,"aimRad":-2.6},{"t":21.98,"x":0.4648,"y":0.4102},{"t":22.69,"x":0.4492,"y":0.3945},{"t":24.42,"x":0.4492,"y":0.3398},{"t":24.67,"x":0.4414,"y":0.3398},{"t":24.92,"x":0.4336,"y":0.3398},{"t":25.16,"x":0.4258,"y":0.3398},{"t":25.51,"x":0.418,"y":0.332},{"t":26.22,"x":0.4023,"y":0.3164},{"t":27,"x":0.3945,"y":0.293,"aimRad":-2.2},{"t":30.48,"x":0.3945,"y":0.2227},{"t":35,"x":0.3477,"y":0.1445,"aimRad":3.1}]},{"meta":{"id":"opp-zed","name":"Zed","team":"OPP","agent":"Killjoy","role":"Sentinel"},"weapon":"Classic","deathTime":47,"waypoints":[{"t":0,"x":0.8008,"y":0.6133,"aimRad":3.141592653589793},{"t":8,"x":0.7148,"y":0.668,"aimRad":3},{"t":28,"x":0.7148,"y":0.668,"aimRad":3},{"t":31.65,"x":0.5273,"y":0.6523},{"t":31.86,"x":0.5195,"y":0.6445},{"t":33.38,"x":0.5195,"y":0.5664},{"t":33.53,"x":0.5195,"y":0.5586},{"t":33.68,"x":0.5195,"y":0.5508},{"t":33.83,"x":0.5195,"y":0.543},{"t":33.98,"x":0.5195,"y":0.5352},{"t":35,"x":0.4961,"y":0.4883,"aimRad":-2.2},{"t":44,"x":0.5273,"y":0.4102,"aimRad":-2.5}]},{"meta":{"id":"opp-lynx","name":"Lynx","team":"OPP","agent":"KAY/O","role":"Initiator"},"weapon":"Ghost","deathTime":31,"waypoints":[{"t":0,"x":0.8398,"y":0.6367,"aimRad":3.141592653589793},{"t":4.94,"x":0.7617,"y":0.3477},{"t":5.13,"x":0.7539,"y":0.3398},{"t":6.29,"x":0.6836,"y":0.3398},{"t":6.47,"x":0.6758,"y":0.3477},{"t":7,"x":0.668,"y":0.3789,"aimRad":-2.9},{"t":15,"x":0.668,"y":0.3789,"aimRad":-2.9},{"t":16.5,"x":0.6445,"y":0.4102},{"t":21,"x":0.5273,"y":0.4102,"aimRad":-2.5},{"t":22.98,"x":0.4648,"y":0.4102},{"t":23.69,"x":0.4492,"y":0.3945},{"t":25.42,"x":0.4492,"y":0.3398},{"t":25.67,"x":0.4414,"y":0.3398},{"t":25.92,"x":0.4336,"y":0.3398},{"t":26.16,"x":0.4258,"y":0.3398},{"t":26.51,"x":0.418,"y":0.332},{"t":27.22,"x":0.4023,"y":0.3164},{"t":28,"x":0.3945,"y":0.293,"aimRad":-2}]}],"abilities":[{"id":"r1-ab1","t":9,"duration":14,"team":"OPP","agent":"Omen","playerName":"Vex","type":"smoke","x":0.2461,"y":0.1445,"radius":0.045,"zone":"A-Main"},{"id":"r1-ab2","t":9.5,"duration":5,"team":"OPP","agent":"Sova","playerName":"Nox","type":"recon","x":0.3477,"y":0.1445,"radius":0.055,"zone":"A-Main"},{"id":"r1-ab3","t":19,"duration":13,"team":"OPP","agent":"Omen","playerName":"Vex","type":"smoke","x":0.3008,"y":0.4961,"radius":0.045,"zone":"Market"},{"id":"r1-ab4","t":24,"duration":3,"team":"C9","agent":"KAY/O","playerName":"mitch","type":"flash","x":0.457,"y":0.3398,"radius":0.032,"zone":"Catwalk"},{"id":"r1-ab5","t":31,"duration":12,"team":"C9","agent":"Omen","playerName":"v1c","type":"smoke","x":0.4805,"y":0.1992,"radius":0.045,"zone":"A-Main"}],"kills":[{"t":26,"killer":"Vex","killerTeam":"OPP","victim":"mitch","victimTeam":"C9","weapon":"Ghost","kx":0.5273,"ky":0.4102,"vx":0.457,"vy":0.3398,"headshot":true,"firstBlood":true},{"t":31,"killer":"OXY","killerTeam":"C9","victim":"Lynx","victimTeam":"OPP","weapon":"Ghost","kx":0.3477,"ky":0.1445,"vx":0.3945,"vy":0.293,"headshot":true,"firstBlood":false},{"t":33,"killer":"Kairo","killerTeam":"OPP","victim":"OXY","victimTeam":"C9","weapon":"Ghost","kx":0.4805,"ky":0.1992,"vx":0.293,"vy":0.1367,"headshot":false,"firstBlood":false},{"t":39,"killer":"Xeppaa","killerTeam":"C9","victim":"Vex","victimTeam":"OPP","weapon":"Classic","kx":0.2852,"ky":0.3086,"vx":0.3477,"vy":0.1445,"headshot":true,"firstBlood":false},{"t":41,"killer":"Nox","killerTeam":"OPP","victim":"moose","victimTeam":"C9","weapon":"Classic","kx":0.3477,"ky":0.1445,"vx":0.2852,"vy":0.3086,"headshot":false,"firstBlood":false},{"t":43,"killer":"v1c","killerTeam":"C9","victim":"Kairo","victimTeam":"OPP","weapon":"Ghost","kx":0.2461,"ky":0.1445,"vx":0.3477,"vy":0.1445,"headshot":true,"firstBlood":false},{"t":45,"killer":"v1c","killerTeam":"C9","victim":"Nox","victimTeam":"OPP","weapon":"Ghost","kx":0.2461,"ky":0.1445,"vx":0.3477,"vy":0.1445,"headshot":true,"firstBlood":false},{"t":47,"killer":"Xeppaa","killerTeam":"C9","victim":"Zed","victimTeam":"OPP","weapon":"Classic","kx":0.3477,"ky":0.1445,"vx":0.5273,"vy":0.4102,"headshot":false,"firstBlood":false}],"spikeEvents":[{"type":"planted","t":35,"site":"A","x":0.3477,"y":0.1445,"playerName":"Kairo"},{"type":"defused","t":51,"site":"A","x":0.3477,"y":0.1445,"playerName":"v1c"}]}),
   buildRound({"roundNumber":2,"durationSec":34,"c9Side":"DEF","winner":"C9","winReason":"elimination","c9ScoreAfter":2,"oppScoreAfter":0,"c9Economy":"full","oppEconomy":"eco","c9LoadoutValue":19800,"oppLoadoutValue":4800,"targetSite":"B","playbookTagEn":"Eco B-Main Rush + A-Lobby Decoy","playbookTagZh":"经济局 B-Main 速攻 + A-Lobby 佯攻","phases":[{"startSec":0,"endSec":10,"code":"DEFAULT","labelEn":"FAST PACK","labelZh":"快速集结"},{"startSec":10,"endSec":22,"code":"EXECUTE","labelEn":"B-MAIN RUSH","labelZh":"B-Main 强冲"},{"startSec":22,"endSec":34,"code":"RETAKE","labelEn":"C9 CROSSFIRE","labelZh":"C9 交叉火力收割"}],"scripts":[{"meta":{"id":"c9-oxy","name":"OXY","team":"C9","agent":"Jett","role":"Duelist"},"weapon":"Vandal","waypoints":[{"t":0,"x":0.1289,"y":0.3945,"aimRad":0},{"t":0.33,"x":0.1523,"y":0.3945},{"t":0.64,"x":0.168,"y":0.3789},{"t":2.38,"x":0.168,"y":0.2539},{"t":2.69,"x":0.1836,"y":0.2383},{"t":3.46,"x":0.2383,"y":0.2383},{"t":3.76,"x":0.2539,"y":0.2227},{"t":4.64,"x":0.2539,"y":0.1602},{"t":4.79,"x":0.2617,"y":0.1523},{"t":6,"x":0.3477,"y":0.1445,"aimRad":0.2},{"t":16,"x":0.3477,"y":0.1445,"aimRad":0.2},{"t":17.16,"x":0.2617,"y":0.1523},{"t":17.45,"x":0.2461,"y":0.168},{"t":18.29,"x":0.2461,"y":0.2305},{"t":18.58,"x":0.2305,"y":0.2461},{"t":19.32,"x":0.1758,"y":0.2461},{"t":19.46,"x":0.168,"y":0.2539},{"t":21.25,"x":0.1602,"y":0.3867},{"t":22,"x":0.1289,"y":0.4336,"aimRad":1.4},{"t":24.64,"x":0.207,"y":0.4336},{"t":25.76,"x":0.2305,"y":0.457},{"t":26.29,"x":0.2305,"y":0.4727},{"t":27.04,"x":0.2461,"y":0.4883},{"t":28.63,"x":0.293,"y":0.4883},{"t":29,"x":0.3008,"y":0.4961,"aimRad":0.9}]},{"meta":{"id":"c9-xeppaa","name":"Xeppaa","team":"C9","agent":"Sova","role":"Initiator"},"weapon":"Vandal","waypoints":[{"t":0,"x":0.1289,"y":0.4336,"aimRad":0},{"t":2.26,"x":0.207,"y":0.4336},{"t":3.23,"x":0.2305,"y":0.457},{"t":3.68,"x":0.2305,"y":0.4727},{"t":4.32,"x":0.2461,"y":0.4883},{"t":5.68,"x":0.293,"y":0.4883},{"t":6,"x":0.3008,"y":0.4961,"aimRad":0.5},{"t":17,"x":0.3008,"y":0.4961,"aimRad":0.5},{"t":17.51,"x":0.293,"y":0.5195},{"t":18.79,"x":0.293,"y":0.582},{"t":18.95,"x":0.293,"y":0.5898},{"t":19.11,"x":0.293,"y":0.5977},{"t":19.27,"x":0.293,"y":0.6055},{"t":19.43,"x":0.293,"y":0.6133},{"t":22,"x":0.2852,"y":0.7383,"aimRad":0.3}]},{"meta":{"id":"c9-moose","name":"moose","team":"C9","agent":"Killjoy","role":"Sentinel"},"weapon":"Phantom","deathTime":21,"waypoints":[{"t":0,"x":0.1602,"y":0.457,"aimRad":0},{"t":2.78,"x":0.168,"y":0.6133},{"t":3.52,"x":0.1836,"y":0.6523},{"t":3.72,"x":0.1914,"y":0.6602},{"t":4.13,"x":0.2148,"y":0.6602},{"t":6,"x":0.2852,"y":0.7383,"aimRad":0.1},{"t":20,"x":0.2852,"y":0.7383,"aimRad":0.1}]},{"meta":{"id":"c9-v1c","name":"v1c","team":"C9","agent":"Omen","role":"Controller"},"weapon":"Phantom","waypoints":[{"t":0,"x":0.1133,"y":0.4883,"aimRad":0},{"t":0.55,"x":0.1523,"y":0.4883},{"t":0.71,"x":0.1602,"y":0.4961},{"t":2.71,"x":0.168,"y":0.6367},{"t":3.18,"x":0.1914,"y":0.6602},{"t":3.51,"x":0.2148,"y":0.6602},{"t":3.67,"x":0.2227,"y":0.668},{"t":6.11,"x":0.2383,"y":0.8398},{"t":6.22,"x":0.2383,"y":0.8477},{"t":6.33,"x":0.2383,"y":0.8555},{"t":6.44,"x":0.2383,"y":0.8633},{"t":6.6,"x":0.2461,"y":0.8711},{"t":7,"x":0.2695,"y":0.8867,"aimRad":-0.3},{"t":21,"x":0.2695,"y":0.8867,"aimRad":-0.3},{"t":21.62,"x":0.3008,"y":0.8711},{"t":21.76,"x":0.3008,"y":0.8633},{"t":21.9,"x":0.3008,"y":0.8555},{"t":22.04,"x":0.3008,"y":0.8477},{"t":22.18,"x":0.3008,"y":0.8398},{"t":24,"x":0.2852,"y":0.7383,"aimRad":0.2}]},{"meta":{"id":"c9-mitch","name":"mitch","team":"C9","agent":"KAY/O","role":"Initiator"},"weapon":"Vandal","waypoints":[{"t":0,"x":0.168,"y":0.4023,"aimRad":0},{"t":1.13,"x":0.1914,"y":0.4336},{"t":1.58,"x":0.207,"y":0.4336},{"t":2.54,"x":0.2305,"y":0.457},{"t":2.99,"x":0.2305,"y":0.4727},{"t":3.63,"x":0.2461,"y":0.4883},{"t":4.53,"x":0.2773,"y":0.4883},{"t":5.5,"x":0.3008,"y":0.4648},{"t":6,"x":0.3086,"y":0.4492,"aimRad":0.4},{"t":16,"x":0.3086,"y":0.4492,"aimRad":0.4},{"t":21,"x":0.3008,"y":0.4961,"aimRad":0.8}]},{"meta":{"id":"opp-kairo","name":"Kairo","team":"OPP","agent":"Jett","role":"Duelist"},"weapon":"Sheriff","hasSpike":true,"deathTime":22,"waypoints":[{"t":0,"x":0.8242,"y":0.5039,"aimRad":3.141592653589793},{"t":5.83,"x":0.7383,"y":0.6445},{"t":7,"x":0.7148,"y":0.668,"aimRad":2.9},{"t":9.69,"x":0.5898,"y":0.6602},{"t":12.54,"x":0.4961,"y":0.7539},{"t":14.23,"x":0.418,"y":0.7461},{"t":14.47,"x":0.4102,"y":0.7383},{"t":15,"x":0.4023,"y":0.7148,"aimRad":-2.9},{"t":16.59,"x":0.3867,"y":0.668},{"t":16.94,"x":0.3789,"y":0.6602},{"t":17.44,"x":0.3633,"y":0.6602},{"t":21,"x":0.2852,"y":0.7383,"aimRad":-2.6}]},{"meta":{"id":"opp-nox","name":"Nox","team":"OPP","agent":"Sova","role":"Initiator"},"weapon":"Frenzy","deathTime":24,"waypoints":[{"t":0,"x":0.8164,"y":0.5508,"aimRad":3.141592653589793},{"t":6.86,"x":0.7305,"y":0.6523},{"t":8,"x":0.7148,"y":0.668,"aimRad":2.9},{"t":10.69,"x":0.5898,"y":0.6602},{"t":13.54,"x":0.4961,"y":0.7539},{"t":15.23,"x":0.418,"y":0.7461},{"t":15.47,"x":0.4102,"y":0.7383},{"t":16,"x":0.4023,"y":0.7148,"aimRad":-2.9},{"t":17.52,"x":0.3867,"y":0.668},{"t":17.85,"x":0.3789,"y":0.6602},{"t":18.33,"x":0.3633,"y":0.6602},{"t":18.67,"x":0.3555,"y":0.668},{"t":23,"x":0.3086,"y":0.8008,"aimRad":-2.7}]},{"meta":{"id":"opp-vex","name":"Vex","team":"OPP","agent":"Omen","role":"Controller"},"weapon":"Sheriff","deathTime":26,"waypoints":[{"t":0,"x":0.8633,"y":0.5664,"aimRad":3.141592653589793},{"t":8,"x":0.7148,"y":0.668,"aimRad":2.8},{"t":11.03,"x":0.5898,"y":0.6602},{"t":14.23,"x":0.4961,"y":0.7539},{"t":16.13,"x":0.418,"y":0.7461},{"t":16.4,"x":0.4102,"y":0.7383},{"t":17,"x":0.4023,"y":0.7148,"aimRad":-2.8},{"t":25,"x":0.4023,"y":0.7148,"aimRad":-2.8}]},{"meta":{"id":"opp-zed","name":"Zed","team":"OPP","agent":"Killjoy","role":"Sentinel"},"weapon":"Classic","deathTime":33,"waypoints":[{"t":0,"x":0.8008,"y":0.6133,"aimRad":3.141592653589793},{"t":5.08,"x":0.7617,"y":0.3477},{"t":5.5,"x":0.7461,"y":0.332},{"t":7.13,"x":0.6602,"y":0.332},{"t":7.34,"x":0.6523,"y":0.3242},{"t":7.93,"x":0.6523,"y":0.293},{"t":8.67,"x":0.6211,"y":0.2695},{"t":9,"x":0.6055,"y":0.2617,"aimRad":-2.8},{"t":24,"x":0.6055,"y":0.2617,"aimRad":-2.8},{"t":26.18,"x":0.6445,"y":0.2852},{"t":26.71,"x":0.6523,"y":0.293},{"t":30.47,"x":0.6602,"y":0.3711},{"t":31,"x":0.668,"y":0.3789,"aimRad":-3}]},{"meta":{"id":"opp-lynx","name":"Lynx","team":"OPP","agent":"KAY/O","role":"Initiator"},"weapon":"Sheriff","deathTime":19,"waypoints":[{"t":0,"x":0.8398,"y":0.6367,"aimRad":3.141592653589793},{"t":7,"x":0.7148,"y":0.668,"aimRad":2.9},{"t":9.36,"x":0.5898,"y":0.6602},{"t":11.85,"x":0.4961,"y":0.7539},{"t":13.33,"x":0.418,"y":0.7461},{"t":13.53,"x":0.4102,"y":0.7383},{"t":14,"x":0.4023,"y":0.7148,"aimRad":-2.9},{"t":15.06,"x":0.3867,"y":0.668},{"t":15.3,"x":0.3789,"y":0.6602},{"t":15.63,"x":0.3633,"y":0.6602},{"t":18,"x":0.2852,"y":0.7383,"aimRad":-2.8}]}],"abilities":[{"id":"r2-ab1","t":11,"duration":14,"team":"OPP","agent":"Omen","playerName":"Vex","type":"smoke","x":0.3008,"y":0.4961,"radius":0.045,"zone":"B-Main"},{"id":"r2-ab2","t":12,"duration":6,"team":"C9","agent":"Killjoy","playerName":"moose","type":"molly","x":0.4023,"y":0.7148,"radius":0.036,"zone":"B-Main"},{"id":"r2-ab3","t":13,"duration":3,"team":"OPP","agent":"KAY/O","playerName":"Lynx","type":"flash","x":0.2852,"y":0.7383,"radius":0.032,"zone":"B-Site"},{"id":"r2-ab4","t":15,"duration":12,"team":"C9","agent":"Omen","playerName":"v1c","type":"smoke","x":0.4023,"y":0.7148,"radius":0.045,"zone":"B-Main"}],"kills":[{"t":19,"killer":"moose","killerTeam":"C9","victim":"Lynx","victimTeam":"OPP","weapon":"Phantom","kx":0.2852,"ky":0.7383,"vx":0.4023,"vy":0.7148,"headshot":true,"firstBlood":true},{"t":21,"killer":"Kairo","killerTeam":"OPP","victim":"moose","victimTeam":"C9","weapon":"Sheriff","kx":0.2852,"ky":0.7383,"vx":0.2852,"vy":0.7383,"headshot":true,"firstBlood":false},{"t":22,"killer":"v1c","killerTeam":"C9","victim":"Kairo","victimTeam":"OPP","weapon":"Phantom","kx":0.2695,"ky":0.8867,"vx":0.2852,"vy":0.7383,"headshot":false,"firstBlood":false},{"t":24,"killer":"Xeppaa","killerTeam":"C9","victim":"Nox","victimTeam":"OPP","weapon":"Vandal","kx":0.2852,"ky":0.7383,"vx":0.3086,"vy":0.8008,"headshot":true,"firstBlood":false},{"t":26,"killer":"mitch","killerTeam":"C9","victim":"Vex","victimTeam":"OPP","weapon":"Vandal","kx":0.3008,"ky":0.4961,"vx":0.4023,"vy":0.7148,"headshot":false,"firstBlood":false},{"t":33,"killer":"OXY","killerTeam":"C9","victim":"Zed","victimTeam":"OPP","weapon":"Vandal","kx":0.3008,"ky":0.4961,"vx":0.668,"vy":0.3789,"headshot":true,"firstBlood":false}],"spikeEvents":[]}),
@@ -171,6 +357,8 @@ export const HAVEN_SERIES: MatchSeries = {
   oppTeamName: 'Sentinel Protocol',
   tournament: 'VCT Americas — Upper Semis',
   date: '2026-03-18',
+  sampleRateHz: 2,
+  hasAbilitySupplement: true,
   rounds: [
   buildRound({"roundNumber":1,"durationSec":52,"c9Side":"ATK","winner":"C9","winReason":"spike-detonated","c9ScoreAfter":1,"oppScoreAfter":0,"c9Economy":"pistol","oppEconomy":"pistol","c9LoadoutValue":4100,"oppLoadoutValue":4000,"targetSite":"A","playbookTagEn":"A-Long + A-Sewer Split","playbookTagZh":"A-Long + A-Sewer 双线夹击","phases":[{"startSec":0,"endSec":16,"code":"DEFAULT","labelEn":"A-LOBBY + SEWER","labelZh":"A-Lobby 与下水道控图"},{"startSec":16,"endSec":28,"code":"EXECUTE","labelEn":"A-SPLIT EXECUTE","labelZh":"A 点双线夹击"},{"startSec":28,"endSec":52,"code":"POST_PLANT","labelEn":"POST-PLANT HOLD","labelZh":"包点守包"}],"scripts":[{"meta":{"id":"c9-oxy","name":"OXY","team":"C9","agent":"Neon","role":"Duelist"},"weapon":"Ghost","hasSpike":true,"waypoints":[{"t":0,"x":0.8867,"y":0.4336,"aimRad":3.141592653589793},{"t":1.2,"x":0.8633,"y":0.4805},{"t":1.45,"x":0.8555,"y":0.4883},{"t":3.05,"x":0.7852,"y":0.4883},{"t":4.57,"x":0.7383,"y":0.4414},{"t":5.1,"x":0.7383,"y":0.418},{"t":5.35,"x":0.7305,"y":0.4102},{"t":6.4,"x":0.6914,"y":0.3867},{"t":6.57,"x":0.6836,"y":0.3867},{"t":6.75,"x":0.6758,"y":0.3867},{"t":6.93,"x":0.668,"y":0.3867},{"t":7.11,"x":0.6602,"y":0.3867},{"t":8,"x":0.6211,"y":0.3867,"aimRad":-2.4},{"t":15.59,"x":0.5977,"y":0.2227},{"t":18,"x":0.5742,"y":0.1758,"aimRad":-2.9},{"t":20.81,"x":0.5352,"y":0.1367},{"t":24.79,"x":0.457,"y":0.1367},{"t":28,"x":0.4023,"y":0.168,"aimRad":3},{"t":50,"x":0.4023,"y":0.168,"aimRad":3}]},{"meta":{"id":"c9-xeppaa","name":"Xeppaa","team":"C9","agent":"Breach","role":"Initiator"},"weapon":"Classic","deathTime":40,"waypoints":[{"t":0,"x":0.8789,"y":0.4805,"aimRad":3.141592653589793},{"t":1.15,"x":0.8398,"y":0.4883},{"t":2.73,"x":0.7852,"y":0.4883},{"t":4.65,"x":0.7383,"y":0.4414},{"t":5.33,"x":0.7383,"y":0.418},{"t":5.65,"x":0.7305,"y":0.4102},{"t":6.97,"x":0.6914,"y":0.3867},{"t":7.19,"x":0.6836,"y":0.3867},{"t":7.42,"x":0.6758,"y":0.3867},{"t":7.64,"x":0.668,"y":0.3867},{"t":7.87,"x":0.6602,"y":0.3867},{"t":9,"x":0.6211,"y":0.3867,"aimRad":-2.8},{"t":11.06,"x":0.5977,"y":0.3867},{"t":11.75,"x":0.5898,"y":0.3867},{"t":12.44,"x":0.582,"y":0.3867},{"t":13.13,"x":0.5742,"y":0.3867},{"t":13.81,"x":0.5664,"y":0.3867},{"t":20,"x":0.4961,"y":0.3867,"aimRad":-2.6},{"t":21.37,"x":0.4727,"y":0.3555},{"t":21.65,"x":0.4727,"y":0.3477},{"t":21.93,"x":0.4727,"y":0.3398},{"t":22.2,"x":0.4727,"y":0.332},{"t":22.47,"x":0.4727,"y":0.3242},{"t":22.75,"x":0.4727,"y":0.3164},{"t":25.5,"x":0.4727,"y":0.2383},{"t":29,"x":0.4023,"y":0.168,"aimRad":3.1},{"t":39,"x":0.4023,"y":0.168,"aimRad":3.1}]},{"meta":{"id":"c9-moose","name":"moose","team":"C9","agent":"Cypher","role":"Sentinel"},"weapon":"Ghost","waypoints":[{"t":0,"x":0.918,"y":0.543,"aimRad":3.141592653589793},{"t":2.08,"x":0.8633,"y":0.6133},{"t":2.33,"x":0.8555,"y":0.6211},{"t":4.16,"x":0.7773,"y":0.6211},{"t":5.63,"x":0.7227,"y":0.5898},{"t":7.46,"x":0.6445,"y":0.5977},{"t":8.37,"x":0.6211,"y":0.5664},{"t":10,"x":0.5898,"y":0.5039,"aimRad":3},{"t":28,"x":0.5898,"y":0.5039,"aimRad":3},{"t":29.51,"x":0.6602,"y":0.4961},{"t":29.74,"x":0.668,"y":0.4883},{"t":30.43,"x":0.6758,"y":0.457},{"t":30.9,"x":0.6914,"y":0.4414},{"t":31.23,"x":0.707,"y":0.4414},{"t":31.4,"x":0.7148,"y":0.4414},{"t":31.56,"x":0.7227,"y":0.4414},{"t":31.73,"x":0.7305,"y":0.4414},{"t":31.97,"x":0.7383,"y":0.4336},{"t":32.3,"x":0.7383,"y":0.418},{"t":32.53,"x":0.7305,"y":0.4102},{"t":33.5,"x":0.6914,"y":0.3867},{"t":33.67,"x":0.6836,"y":0.3867},{"t":33.84,"x":0.6758,"y":0.3867},{"t":34,"x":0.668,"y":0.3867},{"t":34.17,"x":0.6602,"y":0.3867},{"t":35,"x":0.6211,"y":0.3867,"aimRad":-2.7},{"t":49,"x":0.6211,"y":0.3867,"aimRad":-2.7}]},{"meta":{"id":"c9-v1c","name":"v1c","team":"C9","agent":"Omen","role":"Controller"},"weapon":"Ghost","deathTime":44,"waypoints":[{"t":0,"x":0.8711,"y":0.582,"aimRad":3.141592653589793},{"t":2.02,"x":0.8633,"y":0.4961},{"t":2.28,"x":0.8555,"y":0.4883},{"t":3.93,"x":0.7852,"y":0.4883},{"t":5.48,"x":0.7383,"y":0.4414},{"t":6.03,"x":0.7383,"y":0.418},{"t":6.28,"x":0.7305,"y":0.4102},{"t":7.35,"x":0.6914,"y":0.3867},{"t":7.54,"x":0.6836,"y":0.3867},{"t":7.72,"x":0.6758,"y":0.3867},{"t":7.9,"x":0.668,"y":0.3867},{"t":8.08,"x":0.6602,"y":0.3867},{"t":9,"x":0.6211,"y":0.3867,"aimRad":-2.7},{"t":11.25,"x":0.5977,"y":0.3867},{"t":12,"x":0.5898,"y":0.3867},{"t":12.75,"x":0.582,"y":0.3867},{"t":13.5,"x":0.5742,"y":0.3867},{"t":14.25,"x":0.5664,"y":0.3867},{"t":21,"x":0.4961,"y":0.3867,"aimRad":-2.5},{"t":22.53,"x":0.4727,"y":0.3555},{"t":22.83,"x":0.4727,"y":0.3477},{"t":23.14,"x":0.4727,"y":0.3398},{"t":23.44,"x":0.4727,"y":0.332},{"t":23.75,"x":0.4727,"y":0.3242},{"t":24.05,"x":0.4727,"y":0.3164},{"t":27.11,"x":0.4727,"y":0.2383},{"t":31,"x":0.4023,"y":0.168,"aimRad":2.9},{"t":43,"x":0.4023,"y":0.168,"aimRad":2.9}]},{"meta":{"id":"c9-mitch","name":"mitch","team":"C9","agent":"Sova","role":"Initiator"},"weapon":"Classic","waypoints":[{"t":0,"x":0.918,"y":0.4727,"aimRad":3.141592653589793},{"t":2.87,"x":0.8398,"y":0.4883},{"t":4.83,"x":0.7852,"y":0.4883},{"t":5.23,"x":0.7773,"y":0.4805},{"t":8,"x":0.7461,"y":0.4102,"aimRad":-2.4},{"t":9.81,"x":0.6914,"y":0.3867},{"t":10.05,"x":0.6836,"y":0.3867},{"t":10.28,"x":0.6758,"y":0.3867},{"t":10.52,"x":0.668,"y":0.3867},{"t":10.86,"x":0.6602,"y":0.3789},{"t":12.24,"x":0.6211,"y":0.3555},{"t":12.58,"x":0.6133,"y":0.3477},{"t":16.41,"x":0.5977,"y":0.2227},{"t":18,"x":0.5742,"y":0.1758,"aimRad":-2.9},{"t":48,"x":0.5742,"y":0.1758,"aimRad":-2.9}]},{"meta":{"id":"opp-vexel","name":"Vexel","team":"OPP","agent":"Jett","role":"Duelist"},"weapon":"Ghost","deathTime":26,"waypoints":[{"t":0,"x":0.1367,"y":0.3633,"aimRad":0},{"t":3.07,"x":0.2852,"y":0.3086},{"t":3.5,"x":0.3008,"y":0.293},{"t":4.56,"x":0.3008,"y":0.2383},{"t":5.21,"x":0.3242,"y":0.2148},{"t":5.36,"x":0.332,"y":0.2148},{"t":7,"x":0.4023,"y":0.168,"aimRad":0.2},{"t":25,"x":0.4023,"y":0.168,"aimRad":0.2}]},{"meta":{"id":"opp-razeen","name":"Razeen","team":"OPP","agent":"Sova","role":"Initiator"},"weapon":"Classic","deathTime":38,"waypoints":[{"t":0,"x":0.1211,"y":0.418,"aimRad":0},{"t":3.03,"x":0.2305,"y":0.3008},{"t":5.4,"x":0.2383,"y":0.1758},{"t":5.61,"x":0.2461,"y":0.168},{"t":6.05,"x":0.2695,"y":0.168},{"t":7,"x":0.3086,"y":0.1367,"aimRad":0.3},{"t":27,"x":0.3086,"y":0.1367,"aimRad":0.3},{"t":33,"x":0.4023,"y":0.168,"aimRad":0.2}]},{"meta":{"id":"opp-kova","name":"Kova","team":"OPP","agent":"Omen","role":"Controller"},"weapon":"Ghost","deathTime":43,"waypoints":[{"t":0,"x":0.1602,"y":0.457,"aimRad":0},{"t":0.26,"x":0.168,"y":0.4727},{"t":2.01,"x":0.2461,"y":0.5586},{"t":3.18,"x":0.2461,"y":0.6367},{"t":3.34,"x":0.2539,"y":0.6445},{"t":4.63,"x":0.3398,"y":0.6445},{"t":4.8,"x":0.3477,"y":0.6367},{"t":5.54,"x":0.3633,"y":0.5898},{"t":5.89,"x":0.3633,"y":0.5664},{"t":7,"x":0.4023,"y":0.5039,"aimRad":0.1},{"t":25,"x":0.4023,"y":0.5039,"aimRad":0.1},{"t":27.71,"x":0.3945,"y":0.4023},{"t":29.63,"x":0.3789,"y":0.332},{"t":29.92,"x":0.3711,"y":0.3242},{"t":32,"x":0.293,"y":0.3242,"aimRad":-1.4},{"t":35.26,"x":0.3008,"y":0.2383},{"t":36.51,"x":0.3242,"y":0.2148},{"t":36.81,"x":0.332,"y":0.2148},{"t":40,"x":0.4023,"y":0.168,"aimRad":0.2}]},{"meta":{"id":"opp-bram","name":"Bram","team":"OPP","agent":"Killjoy","role":"Sentinel"},"weapon":"Classic","deathTime":46,"waypoints":[{"t":0,"x":0.1523,"y":0.4883,"aimRad":0},{"t":1.43,"x":0.2227,"y":0.5352},{"t":2,"x":0.2461,"y":0.5586},{"t":3.32,"x":0.2461,"y":0.6367},{"t":3.69,"x":0.2617,"y":0.6523},{"t":3.96,"x":0.2773,"y":0.6523},{"t":4.52,"x":0.3008,"y":0.6758},{"t":5.45,"x":0.3008,"y":0.7305},{"t":7.7,"x":0.4023,"y":0.8164},{"t":8,"x":0.418,"y":0.8242,"aimRad":0.1},{"t":26,"x":0.418,"y":0.8242,"aimRad":0.1},{"t":28.07,"x":0.3086,"y":0.7383},{"t":28.65,"x":0.2852,"y":0.707},{"t":29.34,"x":0.2852,"y":0.6602},{"t":29.67,"x":0.2695,"y":0.6445},{"t":29.91,"x":0.2539,"y":0.6445},{"t":30.49,"x":0.2305,"y":0.6133},{"t":31.53,"x":0.2305,"y":0.543},{"t":34,"x":0.1211,"y":0.418,"aimRad":-1.2},{"t":37.9,"x":0.2305,"y":0.3008},{"t":40.94,"x":0.2383,"y":0.1758},{"t":41.21,"x":0.2461,"y":0.168},{"t":41.78,"x":0.2695,"y":0.168},{"t":43,"x":0.3086,"y":0.1367,"aimRad":0.2}]},{"meta":{"id":"opp-tali","name":"Tali","team":"OPP","agent":"Breach","role":"Initiator"},"weapon":"Ghost","deathTime":31,"waypoints":[{"t":0,"x":0.1758,"y":0.4023,"aimRad":0},{"t":0.46,"x":0.168,"y":0.3945},{"t":1.1,"x":0.168,"y":0.3789},{"t":1.56,"x":0.1758,"y":0.3711},{"t":5.06,"x":0.2461,"y":0.3242},{"t":7,"x":0.293,"y":0.3242,"aimRad":0.3},{"t":29,"x":0.293,"y":0.3242,"aimRad":0.3}]}],"abilities":[{"id":"h1-ab1","t":14,"duration":14,"team":"C9","agent":"Omen","playerName":"v1c","type":"smoke","x":0.3086,"y":0.1367,"radius":0.045,"zone":"A-Tower"},{"id":"h1-ab2","t":16,"duration":5,"team":"C9","agent":"Sova","playerName":"mitch","type":"recon","x":0.4023,"y":0.168,"radius":0.055,"zone":"A-Site"},{"id":"h1-ab3","t":20,"duration":3,"team":"C9","agent":"Breach","playerName":"Xeppaa","type":"flash","x":0.4023,"y":0.168,"radius":0.032,"zone":"A-Site"}],"kills":[{"t":26,"killer":"OXY","killerTeam":"C9","victim":"Vexel","victimTeam":"OPP","weapon":"Ghost","kx":0.5742,"ky":0.1758,"vx":0.4023,"vy":0.168,"headshot":true,"firstBlood":true},{"t":31,"killer":"Xeppaa","killerTeam":"C9","victim":"Tali","victimTeam":"OPP","weapon":"Classic","kx":0.4023,"ky":0.168,"vx":0.293,"vy":0.3242,"headshot":true,"firstBlood":false},{"t":38,"killer":"v1c","killerTeam":"C9","victim":"Razeen","victimTeam":"OPP","weapon":"Ghost","kx":0.4023,"ky":0.168,"vx":0.4023,"vy":0.168,"headshot":false,"firstBlood":false},{"t":40,"killer":"Kova","killerTeam":"OPP","victim":"Xeppaa","victimTeam":"C9","weapon":"Ghost","kx":0.4023,"ky":0.168,"vx":0.4023,"vy":0.168,"headshot":true,"firstBlood":false},{"t":43,"killer":"OXY","killerTeam":"C9","victim":"Kova","victimTeam":"OPP","weapon":"Ghost","kx":0.4023,"ky":0.168,"vx":0.4023,"vy":0.168,"headshot":true,"firstBlood":false},{"t":44,"killer":"Bram","killerTeam":"OPP","victim":"v1c","victimTeam":"C9","weapon":"Classic","kx":0.3086,"ky":0.1367,"vx":0.4023,"vy":0.1445,"headshot":false,"firstBlood":false},{"t":46,"killer":"mitch","killerTeam":"C9","victim":"Bram","victimTeam":"OPP","weapon":"Classic","kx":0.5742,"ky":0.1758,"vx":0.3086,"vy":0.1367,"headshot":true,"firstBlood":false}],"spikeEvents":[{"type":"planted","t":28,"site":"A","x":0.4023,"y":0.168,"playerName":"OXY"},{"type":"detonated","t":52,"site":"A","x":0.4023,"y":0.168,"playerName":"OXY"}]}),
   buildRound({"roundNumber":2,"durationSec":38,"c9Side":"ATK","winner":"C9","winReason":"elimination","c9ScoreAfter":2,"oppScoreAfter":0,"c9Economy":"full","oppEconomy":"eco","c9LoadoutValue":19600,"oppLoadoutValue":4700,"targetSite":"C","playbookTagEn":"Garage + C-Long Split","playbookTagZh":"车库 + C-Long 夹击","phases":[{"startSec":0,"endSec":14,"code":"DEFAULT","labelEn":"GARAGE PRESSURE","labelZh":"车库双门施压"},{"startSec":14,"endSec":26,"code":"EXECUTE","labelEn":"C-SITE SPLIT","labelZh":"C 点夹击"},{"startSec":26,"endSec":38,"code":"POST_PLANT","labelEn":"C9 CLEANUP","labelZh":"C9 清点收割"}],"scripts":[{"meta":{"id":"c9-oxy","name":"OXY","team":"C9","agent":"Neon","role":"Duelist"},"weapon":"Vandal","hasSpike":true,"waypoints":[{"t":0,"x":0.8867,"y":0.4336,"aimRad":3.141592653589793},{"t":3.16,"x":0.8633,"y":0.6133},{"t":3.36,"x":0.8555,"y":0.6211},{"t":4.45,"x":0.793,"y":0.6211},{"t":5.03,"x":0.7695,"y":0.6445},{"t":5.99,"x":0.7617,"y":0.6992},{"t":7.53,"x":0.6992,"y":0.7617},{"t":7.81,"x":0.6992,"y":0.7773},{"t":8,"x":0.6914,"y":0.7852,"aimRad":2.8},{"t":10.09,"x":0.6836,"y":0.8086},{"t":16,"x":0.6523,"y":0.8711,"aimRad":-3},{"t":16.81,"x":0.6523,"y":0.8477},{"t":17.19,"x":0.6445,"y":0.8398},{"t":25,"x":0.418,"y":0.8242,"aimRad":-2.4},{"t":37,"x":0.418,"y":0.8242,"aimRad":-2.4}]},{"meta":{"id":"c9-xeppaa","name":"Xeppaa","team":"C9","agent":"Breach","role":"Initiator"},"weapon":"Vandal","waypoints":[{"t":0,"x":0.8789,"y":0.4805,"aimRad":3.141592653589793},{"t":0.96,"x":0.8398,"y":0.4883},{"t":2.47,"x":0.7773,"y":0.4883},{"t":3,"x":0.7617,"y":0.5039},{"t":3.95,"x":0.7617,"y":0.543},{"t":5.54,"x":0.7148,"y":0.5898},{"t":6.74,"x":0.668,"y":0.6055},{"t":8,"x":0.6211,"y":0.6289,"aimRad":-3},{"t":17,"x":0.4961,"y":0.6289,"aimRad":-2.9},{"t":24.79,"x":0.4258,"y":0.6367},{"t":26,"x":0.418,"y":0.6445,"aimRad":2.2}]},{"meta":{"id":"c9-moose","name":"moose","team":"C9","agent":"Cypher","role":"Sentinel"},"weapon":"Phantom","deathTime":24,"waypoints":[{"t":0,"x":0.918,"y":0.543,"aimRad":3.141592653589793},{"t":2.19,"x":0.8633,"y":0.6133},{"t":2.46,"x":0.8555,"y":0.6211},{"t":4,"x":0.793,"y":0.6211},{"t":4.81,"x":0.7695,"y":0.6445},{"t":6.17,"x":0.7617,"y":0.6992},{"t":8.34,"x":0.6992,"y":0.7617},{"t":8.73,"x":0.6992,"y":0.7773},{"t":9,"x":0.6914,"y":0.7852,"aimRad":2.9},{"t":9.5,"x":0.6914,"y":0.793},{"t":11.75,"x":0.6758,"y":0.8242},{"t":12.46,"x":0.668,"y":0.832},{"t":15.49,"x":0.6211,"y":0.832},{"t":18,"x":0.5977,"y":0.8008,"aimRad":-3}]},{"meta":{"id":"c9-v1c","name":"v1c","team":"C9","agent":"Omen","role":"Controller"},"weapon":"Phantom","waypoints":[{"t":0,"x":0.8711,"y":0.582,"aimRad":3.141592653589793},{"t":0.87,"x":0.8633,"y":0.6133},{"t":1.17,"x":0.8555,"y":0.6211},{"t":3.3,"x":0.7773,"y":0.6211},{"t":5,"x":0.7227,"y":0.5898},{"t":6.29,"x":0.6758,"y":0.5977},{"t":8,"x":0.6211,"y":0.6289,"aimRad":-3},{"t":18,"x":0.4961,"y":0.6289,"aimRad":-2.8},{"t":36,"x":0.4961,"y":0.6289,"aimRad":-2.8}]},{"meta":{"id":"c9-mitch","name":"mitch","team":"C9","agent":"Sova","role":"Initiator"},"weapon":"Vandal","waypoints":[{"t":0,"x":0.918,"y":0.4727,"aimRad":3.141592653589793},{"t":2.6,"x":0.8633,"y":0.6133},{"t":2.79,"x":0.8555,"y":0.6211},{"t":3.87,"x":0.793,"y":0.6211},{"t":4.44,"x":0.7695,"y":0.6445},{"t":5.4,"x":0.7617,"y":0.6992},{"t":6.92,"x":0.6992,"y":0.7617},{"t":7.19,"x":0.6992,"y":0.7773},{"t":9,"x":0.6523,"y":0.8711,"aimRad":-3},{"t":35,"x":0.6523,"y":0.8711,"aimRad":-3}]},{"meta":{"id":"opp-vexel","name":"Vexel","team":"OPP","agent":"Jett","role":"Duelist"},"weapon":"Sheriff","deathTime":22,"waypoints":[{"t":0,"x":0.1367,"y":0.3633,"aimRad":0},{"t":1.37,"x":0.168,"y":0.4727},{"t":2.77,"x":0.2461,"y":0.5586},{"t":3.72,"x":0.2461,"y":0.6367},{"t":3.85,"x":0.2539,"y":0.6445},{"t":5.39,"x":0.3789,"y":0.668},{"t":5.48,"x":0.3867,"y":0.668},{"t":5.57,"x":0.3945,"y":0.668},{"t":5.67,"x":0.4023,"y":0.668},{"t":5.8,"x":0.4102,"y":0.6602},{"t":6.01,"x":0.418,"y":0.6445},{"t":6.15,"x":0.4258,"y":0.6367},{"t":7,"x":0.4961,"y":0.6289,"aimRad":0.1},{"t":21,"x":0.4961,"y":0.6289,"aimRad":0.1}]},{"meta":{"id":"opp-razeen","name":"Razeen","team":"OPP","agent":"Sova","role":"Initiator"},"weapon":"Frenzy","deathTime":28,"waypoints":[{"t":0,"x":0.1211,"y":0.418,"aimRad":0},{"t":1.22,"x":0.1836,"y":0.4883},{"t":2.3,"x":0.2383,"y":0.5508},{"t":3.42,"x":0.2461,"y":0.6367},{"t":3.7,"x":0.2617,"y":0.6523},{"t":3.91,"x":0.2773,"y":0.6523},{"t":4.34,"x":0.3008,"y":0.6758},{"t":5.05,"x":0.3008,"y":0.7305},{"t":6.77,"x":0.4023,"y":0.8164},{"t":7,"x":0.418,"y":0.8242,"aimRad":0.2},{"t":27,"x":0.418,"y":0.8242,"aimRad":0.2}]},{"meta":{"id":"opp-kova","name":"Kova","team":"OPP","agent":"Omen","role":"Controller"},"weapon":"Sheriff","deathTime":32,"waypoints":[{"t":0,"x":0.1602,"y":0.457,"aimRad":0},{"t":0.26,"x":0.168,"y":0.4727},{"t":2.01,"x":0.2461,"y":0.5586},{"t":3.18,"x":0.2461,"y":0.6367},{"t":3.34,"x":0.2539,"y":0.6445},{"t":4.63,"x":0.3398,"y":0.6445},{"t":4.8,"x":0.3477,"y":0.6367},{"t":5.54,"x":0.3633,"y":0.5898},{"t":5.89,"x":0.3633,"y":0.5664},{"t":7,"x":0.4023,"y":0.5039,"aimRad":0.1},{"t":19,"x":0.4023,"y":0.5039,"aimRad":0.1},{"t":21.68,"x":0.3633,"y":0.5664},{"t":23.1,"x":0.3633,"y":0.6055},{"t":25,"x":0.3398,"y":0.6523,"aimRad":1.2}]},{"meta":{"id":"opp-bram","name":"Bram","team":"OPP","agent":"Killjoy","role":"Sentinel"},"weapon":"Classic","deathTime":35,"waypoints":[{"t":0,"x":0.1523,"y":0.4883,"aimRad":0},{"t":1.95,"x":0.168,"y":0.3789},{"t":3.6,"x":0.2383,"y":0.3164},{"t":4.44,"x":0.2852,"y":0.3086},{"t":4.83,"x":0.3008,"y":0.293},{"t":5.79,"x":0.3008,"y":0.2383},{"t":6.38,"x":0.3242,"y":0.2148},{"t":6.51,"x":0.332,"y":0.2148},{"t":8,"x":0.4023,"y":0.168,"aimRad":0.1},{"t":22,"x":0.4023,"y":0.168,"aimRad":0.1},{"t":23.89,"x":0.3086,"y":0.2305},{"t":24.26,"x":0.293,"y":0.2461},{"t":25.18,"x":0.293,"y":0.3008},{"t":25.36,"x":0.2852,"y":0.3086},{"t":26.66,"x":0.2148,"y":0.3398},{"t":27.5,"x":0.1758,"y":0.3711},{"t":27.68,"x":0.168,"y":0.3789},{"t":29,"x":0.1602,"y":0.457,"aimRad":1.2}]},{"meta":{"id":"opp-tali","name":"Tali","team":"OPP","agent":"Breach","role":"Initiator"},"weapon":"Sheriff","deathTime":25,"waypoints":[{"t":0,"x":0.1758,"y":0.4023,"aimRad":0},{"t":1.1,"x":0.168,"y":0.4727},{"t":2.72,"x":0.2383,"y":0.5508},{"t":4.06,"x":0.2461,"y":0.6367},{"t":4.23,"x":0.2539,"y":0.6445},{"t":6.19,"x":0.3789,"y":0.668},{"t":6.32,"x":0.3867,"y":0.668},{"t":6.44,"x":0.3945,"y":0.668},{"t":6.56,"x":0.4023,"y":0.668},{"t":6.73,"x":0.4102,"y":0.6602},{"t":7,"x":0.418,"y":0.6445,"aimRad":0.3},{"t":24,"x":0.418,"y":0.6445,"aimRad":0.3}]}],"abilities":[{"id":"h2-ab1","t":12,"duration":14,"team":"C9","agent":"Omen","playerName":"v1c","type":"smoke","x":0.3398,"y":0.6523,"radius":0.045,"zone":"C-Link"},{"id":"h2-ab2","t":14,"duration":3,"team":"C9","agent":"Breach","playerName":"Xeppaa","type":"flash","x":0.4961,"y":0.6289,"radius":0.032,"zone":"Garage"}],"kills":[{"t":22,"killer":"Xeppaa","killerTeam":"C9","victim":"Vexel","victimTeam":"OPP","weapon":"Vandal","kx":0.4961,"ky":0.6289,"vx":0.4961,"vy":0.6289,"headshot":true,"firstBlood":true},{"t":24,"killer":"Razeen","killerTeam":"OPP","victim":"moose","victimTeam":"C9","weapon":"Frenzy","kx":0.418,"ky":0.8242,"vx":0.5977,"vy":0.8008,"headshot":false,"firstBlood":false},{"t":25,"killer":"v1c","killerTeam":"C9","victim":"Tali","victimTeam":"OPP","weapon":"Phantom","kx":0.4961,"ky":0.6289,"vx":0.418,"vy":0.6445,"headshot":true,"firstBlood":false},{"t":28,"killer":"OXY","killerTeam":"C9","victim":"Razeen","victimTeam":"OPP","weapon":"Vandal","kx":0.418,"ky":0.8242,"vx":0.418,"vy":0.8242,"headshot":true,"firstBlood":false},{"t":32,"killer":"Xeppaa","killerTeam":"C9","victim":"Kova","victimTeam":"OPP","weapon":"Vandal","kx":0.418,"ky":0.6445,"vx":0.3398,"vy":0.6523,"headshot":false,"firstBlood":false},{"t":35,"killer":"mitch","killerTeam":"C9","victim":"Bram","victimTeam":"OPP","weapon":"Vandal","kx":0.6523,"ky":0.8711,"vx":0.1602,"vy":0.457,"headshot":true,"firstBlood":false}],"spikeEvents":[]}),

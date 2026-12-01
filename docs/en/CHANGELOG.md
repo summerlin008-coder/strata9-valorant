@@ -152,3 +152,12 @@
 - Fixed `.top-bar` header wrapping on long multi-series titles by adding clean `min-width: 0` ellipsis truncation on `.series-title` / `.series-meta` and locking `.top-controls` to a single row.
 - Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.6` · Round 7/10) focus:** Upgrade license-clean built-in static demo payloads (`sampleData.ts`) with full 3D aim rays, Operator/Odin profiles, Ultimate Orbs, and Fake Defuse events so public GitHub Pages visitors see 100% of `v2.x` intelligence without local GRID files, plus modernize the 6-step bilingual **`▶ Auto Tour`**.
+
+
+## v2.6 — Commercial Static-Demo Parity & 6-Step Panoramic Auto Tour (Audited & Archived · Round 7/10)
+- Upgraded the built-in license-clean preview series (`src/engine/sampleData.ts`, zero GRID files) so public GitHub Pages visitors experience 100% of Strata9 `v2.x` intelligence out of the box:
+  - Enriched all 14 Ascent & Haven rounds with **3D cast-to-landing aim rays** (`castX/castY`, `inferredLanding: true`), **pre-round Sentinel Placeables** (Killjoy `Turret`/`Nanoswarm`, Cypher `Trapwire`), **Operator & Odin full-buy loadouts**, **real velocity tiers** (`still/walk/run/knife`), **Ultimate Orb captures**, and **Fake Defuse → Stick sequences**.
+- Modernized **`▶ Auto Tour`** into a **6-step bilingual commercial walkthrough** operating directly on the active match (Live Territory & Crossfires → `OPP POV` Fog of War → Category 1 Utility 3D Aim Rays → Category 1 Operator/Odin Profiler → Same-Frame Whiteboard Counter + Brief Pin → Match Analytics).
+- Caught and fixed `.brand-group > div` stretching the `S9` logo pill during the `1280×800` live visual audit, and defaulted `Util` side filter to `ALL` so single-half previews populate immediately.
+- Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.7` · Round 8/10) focus:** **Complete Film-Room Keyboard Shortcuts Modal (`?`)** (`Space / ← → / Shift+← → / [ ] / B / F / T / G / R / W / ?`) and a **100% Bilingual (`中文`) Completeness Audit** eliminating every remaining untranslated label across all panels and canvas HUDs.

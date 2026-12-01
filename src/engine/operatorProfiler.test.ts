@@ -15,9 +15,22 @@ describe('operatorProfiler — Category 1 Operator & Odin Tendency Profiler', ()
     });
 
     expect(report.teamName).toBe('Cloud9');
-    expect(report.opRounds).toBeGreaterThanOrEqual(1);
+    expect(report.opRounds).toBeGreaterThanOrEqual(3);
     expect(report.holders.some((h) => h.playerName === 'OXY' && h.weapon === 'Operator')).toBe(true);
     expect(report.clusters.length).toBeGreaterThan(0);
+
+    // Built-in static demo parity: both Operator and Odin + Placeables + Orbs + Fake Defuse
+    const bothReport = analyzeOperatorProfile(BUILTIN_SERIES.ascent, {
+      team: 'C9',
+      side: 'ALL',
+      weapon: 'all',
+      timeWindow: 'all',
+    });
+    expect(bothReport.odinRounds).toBeGreaterThanOrEqual(2);
+    expect(BUILTIN_SERIES.ascent.hasAbilitySupplement).toBe(true);
+    expect(BUILTIN_SERIES.ascent.rounds[0].abilities.some((a) => a.category === 'placeable')).toBe(true);
+    expect((BUILTIN_SERIES.ascent.rounds[0].orbCaptures ?? []).length).toBeGreaterThanOrEqual(1);
+    expect((BUILTIN_SERIES.ascent.rounds[0].defuseAttempts ?? []).some((d) => d.type === 'stop')).toBe(true);
   });
 
   const localDataDir = path.resolve(process.cwd(), '../stl-hackathon-2026-grid-starter');
