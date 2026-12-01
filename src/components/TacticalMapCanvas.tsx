@@ -6,6 +6,10 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {
+  computePovVisibility,
+  type PovMode,
+} from '../engine/fogAndResources';
 import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
 import {
   buildWalkabilityMaskFromImage,
@@ -529,6 +533,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
     const [whiteboardOn, setWhiteboardOn] = useState(false);
     const [tacticsOn, setTacticsOn] = useState(true);
+    const [povMode, setPovMode] = useState<PovMode>('ALL');
     const [rulerOn, setRulerOn] = useState(false);
     const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
     const rulerDraggingRef = useRef(false);
@@ -1147,16 +1152,61 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const players = interpolatePlayers(round, currentTime);
       const deadPlayers = players.filter((p) => !p.alive);
       const alivePlayers = players.filter((p) => p.alive);
-      const labelOffsets = computeAliveLabelOffsets(alivePlayers, offsetX, offsetY, size);
-      const tokenOffsets = computeAliveTokenOffsets(alivePlayers, offsetX, offsetY, size);
       const walkMask = walkMasksRef.current[mapId] ?? null;
       const activeSmokes: SmokeOccluder[] = activeAbilities
         .filter((a) => a.event.type === 'smoke')
         .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
 
+      // v2.1 Coach Fog-of-War POV visibility computation
+      const povVis = computePovVisibility(
+        players,
+        round,
+        currentTime,
+        povMode,
+        walkMask,
+        activeSmokes
+      );
+      const visibleAlivePlayers =
+        povMode === 'ALL'
+          ? alivePlayers
+          : alivePlayers.filter(
+              (p) =>
+                p.team === povMode || povVis.byPlayerId.get(p.id)?.status === 'spotted'
+            );
+      const labelOffsets = computeAliveLabelOffsets(visibleAlivePlayers, offsetX, offsetY, size);
+      const tokenOffsets = computeAliveTokenOffsets(visibleAlivePlayers, offsetX, offsetY, size);
+
+      // Subtle atmospheric Fog-of-War veil when inspecting a single team's real POV
+      if (povMode !== 'ALL') {
+        ctx.save();
+        ctx.fillStyle = 'rgba(4, 7, 15, 0.34)';
+        ctx.fillRect(offsetX, offsetY, size, size);
+        ctx.restore();
+
+        // Sightline detection rays (ally -> spotted enemy)
+        ctx.save();
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([3, 3]);
+        for (const link of povVis.sightLinks) {
+          ctx.beginPath();
+          ctx.moveTo(offsetX + link.fromX * size, offsetY + link.fromY * size);
+          ctx.lineTo(offsetX + link.toX * size, offsetY + link.toY * size);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // v2.0 Tactical Structure Layer: Crossfires (犄角), Trade Pairs (补枪组) & Lurker/Anchor Halos
+      // In Fog-of-War POV, strictly restrict tactical overlays to visibleAlivePlayers so Fog never leaks!
       if (tacticsOn) {
-        const tact = analyzeTacticalFrame(players, round, mapId, walkMask, activeSmokes);
+        const tact = analyzeTacticalFrame(
+          povMode === 'ALL' ? players : visibleAlivePlayers,
+          round,
+          mapId,
+          walkMask,
+          activeSmokes
+        );
 
         // 1. Subtle Trade-Pair spacing tether (<12.5m refrag duos)
         ctx.save();
@@ -1242,17 +1292,18 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 : 'ANCHOR';
           ctx.font = '800 8px Inter, system-ui, sans-serif';
           const tw = ctx.measureText(badge).width + 8;
+          const pillY = Math.max(8, uy - 27);
           ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
           ctx.strokeStyle = ringColor;
           ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.roundRect(ux - tw / 2, uy - 27, tw, 13, 3);
+          ctx.roundRect(ux - tw / 2, pillY, tw, 13, 3);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = u.roleKind === 'lurk' ? '#E9D5FF' : '#FDE68A';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(badge, ux, uy - 20.5);
+          ctx.fillText(badge, ux, pillY + 6.5);
         }
         ctx.restore();
       }
@@ -1260,7 +1311,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       for (const p of deadPlayers) {
         drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
       }
-      for (const p of alivePlayers) {
+      for (const p of visibleAlivePlayers) {
         drawPlayer(
           ctx,
           p,
@@ -1274,6 +1325,40 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           walkMask,
           activeSmokes
         );
+      }
+
+      // Draw ghostly Last-Known-Position (LKP ?) markers for enemies hidden in Fog of War
+      if (povMode !== 'ALL') {
+        ctx.save();
+        for (const state of povVis.byPlayerId.values()) {
+          if (state.status !== 'lkp' || state.lkpX === undefined || state.lkpY === undefined) {
+            continue;
+          }
+          const gx = offsetX + state.lkpX * size;
+          const gy = offsetY + state.lkpY * size;
+          const enemyColor = povMode === 'C9' ? 'rgba(255, 70, 85, 0.6)' : 'rgba(0, 174, 239, 0.6)';
+
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+          ctx.strokeStyle = enemyColor;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.arc(gx, gy, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = '#E2E8F0';
+          ctx.font = '800 9px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('?', gx, gy + 0.5);
+
+          ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+          ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillText(`LKP ${state.playerName} (${state.lkpAgeSec}s)`, gx, gy + 15);
+        }
+        ctx.restore();
       }
 
       // Permanent architectural 20m Scale Bar (bottom-left of canvas)
@@ -1380,7 +1465,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, povMode, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();
@@ -1570,6 +1655,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     walkMasksRef.current[mapId] ?? null,
     liveSmokesForTactics
   );
+  const livePovReport = computePovVisibility(
+    interpolatePlayers(round, currentTime),
+    round,
+    currentTime,
+    povMode,
+    walkMasksRef.current[mapId] ?? null,
+    liveSmokesForTactics
+  );
   const phaseCodeClass: Record<TacticalPhaseCode, string> = {
     DEFAULT: 'phase-default',
     CONTROL: 'phase-control',
@@ -1604,6 +1697,41 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           >
             {labels.utility}
           </button>
+
+          <div className="toolbar-divider" />
+
+          {/* v2.1 Coach Fog-of-War POV Switch */}
+          <div className="pov-segmented" role="group" aria-label="Fog of War POV">
+            {(['ALL', 'C9', 'OPP'] as PovMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={`pov-btn ${povMode === mode ? `active-${mode.toLowerCase()}` : ''}`}
+                onClick={() => setPovMode(mode)}
+                title={
+                  mode === 'ALL'
+                    ? lang === 'zh'
+                      ? '全图上帝视角'
+                      : 'Broadcast All-Vision'
+                    : mode === 'C9'
+                      ? lang === 'zh'
+                        ? 'Cloud9 战争迷雾视角（隐藏未侦测到的敌方）'
+                        : 'Cloud9 Fog-of-War POV (hides unspotted enemies)'
+                      : lang === 'zh'
+                        ? '对手战争迷雾视角（体验对手视野盲区）'
+                        : 'Opponent Fog-of-War POV (see opponent info gaps)'
+                }
+              >
+                {mode === 'ALL'
+                  ? lang === 'zh'
+                    ? '全图'
+                    : 'ALL'
+                  : mode === 'C9'
+                    ? 'C9 POV'
+                    : 'OPP POV'}
+              </button>
+            ))}
+          </div>
 
           <div className="toolbar-divider" />
 
@@ -1755,6 +1883,16 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             </div>
           )}
         </div>
+
+        {povMode !== 'ALL' && (
+          <div className={`pov-hud-badge pov-${povMode.toLowerCase()}`}>
+            <span className="mono">
+              {povMode} POV · {livePovReport.enemiesSpotted}/{livePovReport.enemiesTotalAlive}{' '}
+              {lang === 'zh' ? '已侦测' : 'Spotted'} · {livePovReport.enemiesInFog}{' '}
+              {lang === 'zh' ? '迷雾未知' : 'In Fog'}
+            </span>
+          </div>
+        )}
 
         {hoveredPlayer && !whiteboardOn && (
           <div

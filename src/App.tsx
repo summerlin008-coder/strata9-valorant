@@ -12,6 +12,7 @@ import {
   type TacticalMapCanvasHandle,
 } from './components/TacticalMapCanvas';
 import { TimelineScrubber } from './components/TimelineScrubber';
+import { computeDualResourceBudget } from './engine/fogAndResources';
 import { interpolatePlayers, parseGridInput } from './engine/gridParser';
 import { analyzeOperatorProfile, type OperatorFilter } from './engine/operatorProfiler';
 import { parseRealGridSeries } from './engine/realGridParser';
@@ -474,6 +475,14 @@ export function App() {
     return interpolatePlayers(currentRound, currentTime);
   }, [currentRound, currentTime]);
 
+  const resourceBudget = useMemo(
+    () =>
+      currentRound
+        ? computeDualResourceBudget(livePlayers, currentRound, currentTime)
+        : null,
+    [livePlayers, currentRound, currentTime]
+  );
+
   const c9Players = useMemo(
     () =>
       livePlayers
@@ -573,7 +582,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.0</span>
+              <span className="version-pill">v2.1</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   REAL GRID · {activeSeries.sampleRateHz ?? 1}Hz
@@ -813,6 +822,49 @@ export function App() {
 
           {activeTab === 'live' && (
             <div className="live-tab-stack">
+              {resourceBudget && (
+                <div className="resource-budget-card">
+                  <div className="resource-budget-head">
+                    <span>
+                      {lang === 'zh' ? '双方技能与资源约束' : 'UTILITY & RESOURCE BUDGET'}
+                    </span>
+                    <span className="mono muted-text">
+                      {lang === 'zh' ? '剩余/总计' : 'LEFT / TOTAL'}
+                    </span>
+                  </div>
+                  <div className="resource-row">
+                    <span className="res-team c9">{activeSeries.c9TeamName}</span>
+                    <div className="res-bar-track">
+                      <div
+                        className="res-bar-fill c9"
+                        style={{
+                          width: `${Math.round((resourceBudget.c9.utilRemaining / Math.max(1, resourceBudget.c9.utilTotal)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="res-meta mono">
+                      {resourceBudget.c9.utilRemaining}/{resourceBudget.c9.utilTotal} ·{' '}
+                      {resourceBudget.c9.orbsCaptured} Orb
+                    </span>
+                  </div>
+                  <div className="resource-row">
+                    <span className="res-team opp">{activeSeries.oppTeamName}</span>
+                    <div className="res-bar-track">
+                      <div
+                        className="res-bar-fill opp"
+                        style={{
+                          width: `${Math.round((resourceBudget.opp.utilRemaining / Math.max(1, resourceBudget.opp.utilTotal)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="res-meta mono">
+                      {resourceBudget.opp.utilRemaining}/{resourceBudget.opp.utilTotal} ·{' '}
+                      {resourceBudget.opp.orbsCaptured} Orb
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="hud-card">
                 <div className="hud-card-header">
                   <span>{lang === 'zh' ? '实时选手状态' : 'LIVE ROSTER'}</span>

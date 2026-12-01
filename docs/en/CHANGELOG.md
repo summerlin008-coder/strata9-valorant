@@ -112,3 +112,12 @@
   - **Live Tactical Reasoning Ribbon**: Docked strip showing real-time lane formations (`ATK 0-2-2 · DEF 1-2-2`), active crossfires, local overloads with exact Knife rotate ETA, and lurk-split distance, plus fixed `SPIKE A` badge placement near top-edge plants.
 - Verified **39/39 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
 - **Next iteration (`v2.1` · Round 2/10) focus:** **Coach Fog-of-War POV (`ALL / C9 POV / OPP POV`)** with ghostly Last-Known-Position (`LKP ?`) ghosts for unspotted enemies, plus **Live Team Utility Resource Budget & Per-Player Utility Pips**.
+
+
+## v2.1 — Coach Fog-of-War POV (`ALL / C9 POV / OPP POV`), LKP Ghosts & Team Utility Budget (Audited & Archived · Round 2/10)
+- Shipped `src/engine/fogAndResources.ts` and `src/engine/fogAndResources.test.ts` (**42/42 Vitest PASS**) introducing true information asymmetry and utility resource constraints:
+  - **Coach Fog-of-War POV (`ALL | C9 POV | OPP POV`)**: Computes live enemy spotting strictly through wall- & smoke-occluded teammate LOS, friendly Recon pings, recent gunfire/damage, and close sprint footsteps. Unspotted enemies disappear into Fog of War or render as dashed `? LKP (Xs)` ghosts at their last known position, with zero tactical-ring fog leakage (live-verified `OPP POV · 2/5 Spotted · 3 In Fog`).
+  - **Team Utility & Resource Budget Strip**: Tracks real-time remaining vs total utility charges and captured Ultimate Orbs for both teams above `LIVE ROSTER` (live-verified R8 `0:18.0`: `Cloud9 7/21` vs `Sentinels 12/18`).
+- Resolved audit nits immediately: widened team column to prevent `Sentinels` truncation, eliminated unspotted `LURK` halo leakage in team POV, and clamped top-edge `ANCHOR` pills safely inside canvas bounds.
+- Verified **42/42 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+- **Next iteration (`v2.2` · Round 3/10) focus:** **Live Territory Control & Chokepoint Ownership Wash** — real-time walkable-corridor space ownership (`C9 %` vs `Contested %` vs `OPP %`) rendered directly inside the official Riot map geometry.
