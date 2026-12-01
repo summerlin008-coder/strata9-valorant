@@ -105,6 +105,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<RightTab>('scout');
   const [highlightedZone, setHighlightedZone] = useState<string | null>(null);
   const [activeRuleId, setActiveRuleId] = useState<string | null>(null);
+  const [focusedPlayerId, setFocusedPlayerId] = useState<string | null>(null);
   const [utilityFilter, setUtilityFilter] = useState<UtilityFilter>({
     team: 'OPP',
     side: 'ALL',
@@ -137,6 +138,55 @@ export function App() {
   const tourTimersRef = useRef<number[]>([]);
 
   const currentRound = rounds[selectedRoundIndex] ?? rounds[0];
+
+  // Reset player spotlight whenever active match changes
+  useEffect(() => {
+    setFocusedPlayerId(null);
+  }, [activeSeries.id]);
+
+  // Rank rounds to highlight the single highest-drama full-buy tactical showdown
+  const topClimaxRoundIndex = useMemo(() => {
+    if (rounds.length === 0) return null;
+    let bestIdx = 0;
+    let bestScore = -1;
+    rounds.forEach((r, idx) => {
+      let score = 0;
+      if (r.c9Economy === 'full' && r.oppEconomy === 'full') score += 6;
+      else if (r.c9Economy === 'full' || r.oppEconomy === 'full') score += 2.5;
+      const hasHeavy = r.ticks.some((tk) =>
+        tk.players.some((p) => p.hasOperator || p.weapon === 'Operator' || p.hasOdin || p.weapon === 'Odin')
+      );
+      if (hasHeavy) score += 3.5;
+      if (r.spikeEvents.some((s) => s.type === 'planted')) score += 2.5;
+      if ((r.defuseAttempts ?? []).some((d) => d.type === 'stop')) score += 2;
+      if (r.winReason === 'spike-defused') score += 1.5;
+      score += r.kills.length * 0.9 + Math.min(12, r.abilities.length) * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }, [rounds]);
+
+  const matchScopeLabel = useMemo(() => {
+    const n = rounds.length;
+    if (activeSeries.title.includes('Matches') || activeSeries.id.startsWith('agg-')) {
+      return lang === 'zh' ? `跨场聚合 · ${n} 回合` : `MULTI-MATCH · ${n}R`;
+    }
+    if (activeSeries.dataSource === 'grid-real') {
+      return lang === 'zh' ? `完整全场 · ${n} 回合` : `FULL MATCH · ${n}R`;
+    }
+    return lang === 'zh' ? `精选预览 · ${n} 回合` : `PREVIEW · ${n}R`;
+  }, [rounds.length, activeSeries.title, activeSeries.id, activeSeries.dataSource, lang]);
+
+  const handleJumpTopClimax = useCallback(() => {
+    if (topClimaxRoundIndex === null) return;
+    setSelectedRoundIndex(topClimaxRoundIndex);
+    setCurrentTime(4);
+    setHighlightedZone(null);
+    setIsPlaying(true);
+  }, [topClimaxRoundIndex]);
 
   const scoutingReport = useMemo(
     () => analyzeMatchScouting(activeSeries),
@@ -760,7 +810,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v2.9</span>
+              <span className="version-pill">v3.0</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz
@@ -958,6 +1008,8 @@ export function App() {
                 : null
             }
             highlightedZone={highlightedZone}
+            focusedPlayerId={focusedPlayerId}
+            onSelectFocusPlayer={setFocusedPlayerId}
             onPauseForWhiteboard={() => setIsPlaying(false)}
             onPinSnapshot={handlePinSnapshot}
             onRequestBookmark={handleOpenBookmarkComposer}
@@ -1024,6 +1076,9 @@ export function App() {
             turningPoints={turningPoints}
             c9Name={activeSeries.c9TeamName}
             oppName={activeSeries.oppTeamName}
+            matchScopeLabel={matchScopeLabel}
+            topClimaxRoundIndex={topClimaxRoundIndex}
+            onJumpTopClimax={handleJumpTopClimax}
             lang={lang}
           />
         </section>
@@ -1140,47 +1195,91 @@ export function App() {
 
               <div className="hud-card">
                 <div className="hud-card-header">
-                  <span>{lang === 'zh' ? '实时选手状态' : 'LIVE ROSTER'}</span>
+                  <span>
+                    {lang === 'zh' ? '实时选手状态（点击聚焦）' : 'LIVE ROSTER · CLICK TO FOCUS'}
+                  </span>
                   <span className="mono muted-text">{formatSec(currentTime)}</span>
                 </div>
 
                 <div className="roster-split">
                   <div className="roster-team">
-                    {c9Players.map((p) => (
-                      <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
-                        <div className="roster-agent c9">{p.agent.slice(0, 3).toUpperCase()}</div>
-                        <div className="roster-info">
-                          <div className="roster-name">
-                            {p.name}
-                            {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                    {c9Players.map((p) => {
+                      const isFocused = focusedPlayerId === p.id;
+                      const roleGlyph =
+                        p.role === 'Duelist'
+                          ? '⚡'
+                          : p.role === 'Initiator'
+                            ? '◎'
+                            : p.role === 'Controller'
+                              ? '☁'
+                              : '⛨';
+                      const roleClass = p.role.toLowerCase();
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`roster-row clickable ${p.alive ? '' : 'dead'} ${isFocused ? 'focused' : ''}`}
+                          onClick={() => setFocusedPlayerId(isFocused ? null : p.id)}
+                          title={`${p.name} · ${p.agent} (${p.role})`}
+                        >
+                          <div className="roster-agent c9">{p.agent.slice(0, 3).toUpperCase()}</div>
+                          <div className="roster-info">
+                            <div className="roster-name">
+                              <span className={`roster-role-glyph role-${roleClass}`}>
+                                {roleGlyph}
+                              </span>
+                              {p.name}
+                              {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                            </div>
+                            <div className="roster-weapon">
+                              {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
+                            </div>
                           </div>
-                          <div className="roster-weapon">
-                            {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
-                          </div>
-                        </div>
-                        <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
-                      </div>
-                    ))}
+                          <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="roster-divider" />
 
                   <div className="roster-team">
-                    {oppPlayers.map((p) => (
-                      <div key={p.id} className={`roster-row ${p.alive ? '' : 'dead'}`}>
-                        <div className="roster-agent opp">{p.agent.slice(0, 3).toUpperCase()}</div>
-                        <div className="roster-info">
-                          <div className="roster-name">
-                            {p.name}
-                            {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                    {oppPlayers.map((p) => {
+                      const isFocused = focusedPlayerId === p.id;
+                      const roleGlyph =
+                        p.role === 'Duelist'
+                          ? '⚡'
+                          : p.role === 'Initiator'
+                            ? '◎'
+                            : p.role === 'Controller'
+                              ? '☁'
+                              : '⛨';
+                      const roleClass = p.role.toLowerCase();
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`roster-row clickable ${p.alive ? '' : 'dead'} ${isFocused ? 'focused' : ''}`}
+                          onClick={() => setFocusedPlayerId(isFocused ? null : p.id)}
+                          title={`${p.name} · ${p.agent} (${p.role})`}
+                        >
+                          <div className="roster-agent opp">{p.agent.slice(0, 3).toUpperCase()}</div>
+                          <div className="roster-info">
+                            <div className="roster-name">
+                              <span className={`roster-role-glyph role-${roleClass}`}>
+                                {roleGlyph}
+                              </span>
+                              {p.name}
+                              {p.hasSpike && <span className="spike-tag">SPIKE</span>}
+                            </div>
+                            <div className="roster-weapon">
+                              {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
+                            </div>
                           </div>
-                          <div className="roster-weapon">
-                            {p.alive ? p.weapon : lang === 'zh' ? '已阵亡' : 'ELIMINATED'}
-                          </div>
-                        </div>
-                        <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
-                      </div>
-                    ))}
+                          <div className="roster-hp mono">{p.alive ? p.hp : 0}</div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

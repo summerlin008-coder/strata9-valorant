@@ -21,6 +21,9 @@ interface TimelineScrubberProps {
   turningPoints?: TurningPoint[];
   c9Name?: string;
   oppName?: string;
+  matchScopeLabel?: string;
+  topClimaxRoundIndex?: number | null;
+  onJumpTopClimax?: () => void;
   lang?: 'en' | 'zh';
 }
 
@@ -46,6 +49,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   turningPoints = [],
   c9Name = 'C9',
   oppName = 'OPP',
+  matchScopeLabel,
+  topClimaxRoundIndex = null,
+  onJumpTopClimax,
   lang = 'en',
 }) => {
   const round = rounds[selectedRoundIndex];
@@ -280,22 +286,46 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             </button>
           ))}
         </div>
+
+        {matchScopeLabel && (
+          <span className="match-scope-pill mono" title={matchScopeLabel}>
+            {matchScopeLabel}
+          </span>
+        )}
+
+        {topClimaxRoundIndex !== null && rounds[topClimaxRoundIndex] && onJumpTopClimax && (
+          <button
+            type="button"
+            className={`climax-jump-btn ${selectedRoundIndex === topClimaxRoundIndex ? 'active' : ''}`}
+            onClick={onJumpTopClimax}
+            title={
+              lang === 'zh'
+                ? '一键跳转到本场最具看点的长枪高能对抗回合'
+                : 'Jump directly to the highest-drama full-buy round in this match'
+            }
+          >
+            ★ {lang === 'zh' ? '高能局' : 'Top Drama'} R{rounds[topClimaxRoundIndex].roundNumber}
+          </button>
+        )}
       </div>
 
       {/* Bottom Row: Round Selector Pills */}
       <div className="round-pills">
         {rounds.map((r, idx) => {
           const active = idx === selectedRoundIndex;
+          const isClimax = idx === topClimaxRoundIndex;
           const winnerClass = r.winner === 'C9' ? 'win-c9' : 'win-opp';
           return (
             <button
               key={r.roundNumber}
               type="button"
-              className={`round-pill ${winnerClass} ${active ? 'active' : ''}`}
+              className={`round-pill ${winnerClass} ${active ? 'active' : ''} ${isClimax ? 'is-climax' : ''}`}
               onClick={() => onSelectRound(idx)}
               title={`Round ${r.roundNumber} · Winner: ${r.winner} (${r.winReason})`}
             >
-              <span className="pill-num mono">R{r.roundNumber}</span>
+              <span className="pill-num mono">
+                {isClimax ? '★' : ''}R{r.roundNumber}
+              </span>
               <span className="pill-eco">
                 {lang === 'zh'
                   ? r.oppEconomy === 'pistol'

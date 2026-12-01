@@ -95,6 +95,8 @@ interface TacticalMapCanvasProps {
     selectedClusterId: string | null;
   } | null;
   highlightedZone?: string | null;
+  focusedPlayerId?: string | null;
+  onSelectFocusPlayer?: (playerId: string | null) => void;
   onPauseForWhiteboard?: () => void;
   onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
   onRequestBookmark?: () => void;
@@ -103,6 +105,16 @@ interface TacticalMapCanvasProps {
 const TEAM_COLORS = {
   C9: '#00AEEF',
   OPP: '#FF4655',
+};
+
+const ROLE_VISUALS: Record<
+  PlayerSample['role'],
+  { color: string; glyph: string; shortEn: string; zh: string }
+> = {
+  Duelist: { color: '#F59E0B', glyph: '⚡', shortEn: 'DUEL', zh: '决斗' },
+  Initiator: { color: '#38BDF8', glyph: '◎', shortEn: 'INIT', zh: '先锋' },
+  Controller: { color: '#A855F7', glyph: '☁', shortEn: 'CTRL', zh: '控场' },
+  Sentinel: { color: '#10B981', glyph: '⛨', shortEn: 'SENT', zh: '哨位' },
 };
 
 const WB_COLORS = [
@@ -245,7 +257,8 @@ function drawPlayer(
   labelOffset: { dx: number; dy: number },
   tokenOffset: { dx: number; dy: number } = { dx: 0, dy: 0 },
   walkMask: WalkabilityMask | null = null,
-  activeSmokes: SmokeOccluder[] = []
+  activeSmokes: SmokeOccluder[] = [],
+  focusState: 'none' | 'focused' | 'dimmed' = 'none'
 ) {
   const px = offsetX + p.x * size + (p.alive ? tokenOffset.dx : 0);
   const py = offsetY + p.y * size + (p.alive ? tokenOffset.dy : 0);
@@ -254,6 +267,7 @@ function drawPlayer(
   if (!p.alive) {
     const r = Math.max(4.5, size * 0.009);
     ctx.save();
+    if (focusState === 'dimmed') ctx.globalAlpha = 0.28;
     ctx.strokeStyle = p.team === 'C9' ? 'rgba(0, 174, 239, 0.55)' : 'rgba(255, 70, 85, 0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -271,17 +285,28 @@ function drawPlayer(
     return;
   }
 
-  // Movement trail (last 2.5s)
-  const trail = getPlayerTrail(round, p.id, timeSec, 2.5);
+  ctx.save();
+  if (focusState === 'dimmed') {
+    ctx.globalAlpha = 0.34;
+  }
+
+  // Movement trail (last 2.5s normally, or full 15s golden breadcrumb trail when Spotlighted)
+  const trailSpan = focusState === 'focused' ? 15 : 2.5;
+  const trail = getPlayerTrail(round, p.id, timeSec, trailSpan);
   if (trail.length > 1) {
     ctx.save();
     for (let i = 1; i < trail.length; i++) {
       const a = trail[i - 1];
       const b = trail[i];
-      const alpha = (i / trail.length) * 0.45;
+      const frac = i / trail.length;
+      const alpha = focusState === 'focused' ? 0.25 + frac * 0.65 : frac * 0.45;
       ctx.strokeStyle =
-        p.team === 'C9' ? `rgba(0, 174, 239, ${alpha})` : `rgba(255, 70, 85, ${alpha})`;
-      ctx.lineWidth = 2;
+        focusState === 'focused'
+          ? `rgba(250, 204, 21, ${alpha})`
+          : p.team === 'C9'
+            ? `rgba(0, 174, 239, ${alpha})`
+            : `rgba(255, 70, 85, ${alpha})`;
+      ctx.lineWidth = focusState === 'focused' ? 2.8 : 2;
       ctx.beginPath();
       ctx.moveTo(offsetX + a.x * size, offsetY + a.y * size);
       ctx.lineTo(offsetX + b.x * size, offsetY + b.y * size);
@@ -410,6 +435,19 @@ function drawPlayer(
   }
   ctx.restore();
 
+  // v3.0 Golden Spotlight Halo when player is focused
+  if (focusState === 'focused') {
+    ctx.save();
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = '#FACC15';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(px, py, radius + 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.fillStyle = '#0B1120';
   ctx.beginPath();
@@ -427,15 +465,52 @@ function drawPlayer(
   ctx.textBaseline = 'middle';
   ctx.fillText(p.agent.charAt(0).toUpperCase(), px, py + 0.5);
 
+  // v3.0 Role Identity Micro-Badge at top-right of token (Duelist / Initiator / Controller / Sentinel)
+  const roleVis = ROLE_VISUALS[p.role];
+  if (roleVis) {
+    const rbx = px + radius * 0.78;
+    const rby = py - radius * 0.78;
+    ctx.fillStyle = '#090D16';
+    ctx.strokeStyle = roleVis.color;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(rbx, rby, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = roleVis.color;
+    ctx.font = '800 6.8px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(roleVis.glyph, rbx, rby + 0.4);
+  }
+
+  // v3.0 Heavy-weapon pip (OP / OD) cleanly anchored bottom-left, opposite top-right Role badge
+  if (p.hasOperator || p.weapon === 'Operator' || p.hasOdin || p.weapon === 'Odin') {
+    const isOpTag = p.hasOperator || p.weapon === 'Operator';
+    const wbx = px - radius * 1.15;
+    const wby = py + radius * 0.45;
+    ctx.fillStyle = isOpTag ? 'rgba(250, 204, 21, 0.95)' : 'rgba(249, 115, 22, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(wbx - 7, wby - 4.5, 14, 9, 3);
+    ctx.fill();
+    ctx.fillStyle = '#090D16';
+    ctx.font = '800 6.5px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isOpTag ? 'OP' : 'OD', wbx, wby + 0.3);
+  }
+
   const lx = px + labelOffset.dx;
   const ly = py + radius + 5 + labelOffset.dy;
-  ctx.font = '600 10px Inter, system-ui, sans-serif';
+  ctx.font = focusState === 'focused' ? '700 10.5px Inter, system-ui, sans-serif' : '600 10px Inter, system-ui, sans-serif';
   const textWidth = ctx.measureText(p.name).width;
-  ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+  ctx.fillStyle = focusState === 'focused' ? 'rgba(250, 204, 21, 0.22)' : 'rgba(9, 13, 22, 0.72)';
   ctx.fillRect(lx - textWidth / 2 - 3, ly - 1, textWidth + 6, 12);
-  ctx.fillStyle = '#E2E8F0';
+  ctx.fillStyle = focusState === 'focused' ? '#FEF08A' : '#E2E8F0';
   ctx.textBaseline = 'top';
   ctx.fillText(p.name, lx, ly);
+  ctx.restore();
   ctx.restore();
 }
 
@@ -526,6 +601,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       utilityOverlay,
       operatorOverlay,
       highlightedZone,
+      focusedPlayerId = null,
+      onSelectFocusPlayer,
       onPauseForWhiteboard,
       onPinSnapshot,
       onRequestBookmark,
@@ -1231,6 +1308,56 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.arc(vx, vy, 3.8, 0, Math.PI * 2);
         ctx.fill();
 
+        // v3.0 Broadcast Muzzle Tracer Bolt + Elimination Shockwave Ring (0..1.4s)
+        if (dt <= 1.4) {
+          const fxFade = Math.max(0, 1 - dt / 1.4);
+          const boltProg = Math.min(1, dt / 0.24);
+          const bx = kx + (vx - kx) * boltProg;
+          const by = ky + (vy - ky) * boltProg;
+          const isBigKill = kill.firstBlood || kill.headshot || kill.weapon === 'Operator';
+
+          // Bright white-cored muzzle tracer beam
+          ctx.save();
+          ctx.strokeStyle = isBigKill
+            ? `rgba(250, 204, 21, ${fxFade * 0.95})`
+            : kill.killerTeam === 'C9'
+              ? `rgba(56, 189, 248, ${fxFade * 0.95})`
+              : `rgba(251, 113, 133, ${fxFade * 0.95})`;
+          ctx.lineWidth = isBigKill ? 3.2 : 2.4;
+          ctx.shadowColor = isBigKill ? '#FACC15' : kill.killerTeam === 'C9' ? '#00AEEF' : '#FF4655';
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.moveTo(kx, ky);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.9})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(kx, ky);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+
+          // Expanding elimination shockwave burst at victim
+          const burstR = 6 + (dt / 1.4) * (isBigKill ? 30 : 22);
+          ctx.strokeStyle = isBigKill
+            ? `rgba(250, 204, 21, ${fxFade * 0.9})`
+            : `rgba(255, 70, 85, ${fxFade * 0.85})`;
+          ctx.lineWidth = isBigKill ? 2.2 : 1.6;
+          ctx.beginPath();
+          ctx.arc(vx, vy, burstR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (isBigKill) {
+            ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.65})`;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(vx, vy, burstR * 0.55, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
         // Midpoint duel telemetry pill: distance in meters + TRADED / UNTRADED
         if (tacticsOn && Math.hypot(vx - kx, vy - ky) > 18) {
           const mx = (kx + vx) / 2;
@@ -1424,9 +1551,18 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       }
 
       for (const p of deadPlayers) {
-        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 });
+        const fState = !focusedPlayerId ? 'none' : p.id === focusedPlayerId ? 'focused' : 'dimmed';
+        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, null, [], fState);
       }
-      for (const p of visibleAlivePlayers) {
+      // Draw non-focused alive players first, then focused player on top
+      const orderedAlive = focusedPlayerId
+        ? [
+            ...visibleAlivePlayers.filter((p) => p.id !== focusedPlayerId),
+            ...visibleAlivePlayers.filter((p) => p.id === focusedPlayerId),
+          ]
+        : visibleAlivePlayers;
+      for (const p of orderedAlive) {
+        const fState = !focusedPlayerId ? 'none' : p.id === focusedPlayerId ? 'focused' : 'dimmed';
         drawPlayer(
           ctx,
           p,
@@ -1438,7 +1574,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           labelOffsets.get(p.id) ?? { dx: 0, dy: 0 },
           tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 },
           walkMask,
-          activeSmokes
+          activeSmokes,
+          fState
         );
       }
 
@@ -1612,7 +1749,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, rulerLine, tacticsOn, territoryOn, povMode, lang, renderWhiteboard]);
+  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, focusedPlayerId, rulerLine, tacticsOn, territoryOn, povMode, lang, renderWhiteboard]);
 
   useEffect(() => {
     renderWhiteboard();
@@ -1802,11 +1939,54 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     setHoveredPlayer(null);
   }, []);
 
+  const handleCanvasClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (whiteboardOn || rulerOn || !onSelectFocusPlayer) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      const viewport = computeMapViewport(rect.width, rect.height);
+      const players = interpolatePlayers(round, currentTime);
+
+      let closest: { player: PlayerSample; dist: number } | null = null;
+      for (const p of players) {
+        const pt = normalizedToCanvas(p.x, p.y, viewport);
+        const dist = Math.hypot(pt.x - clickX, pt.y - clickY);
+        if (dist <= 20 && (!closest || dist < closest.dist)) {
+          closest = { player: p, dist };
+        }
+      }
+      if (closest) {
+        onSelectFocusPlayer(focusedPlayerId === closest.player.id ? null : closest.player.id);
+      } else if (focusedPlayerId) {
+        onSelectFocusPlayer(null);
+      }
+    },
+    [whiteboardOn, rulerOn, onSelectFocusPlayer, round, currentTime, focusedPlayerId]
+  );
+
   const activePhase =
     round.phases?.find((p) => currentTime >= p.startSec && currentTime <= p.endSec) ??
     round.phases?.[round.phases.length - 1];
   const playbookTag = lang === 'zh' ? round.playbookTagZh : round.playbookTagEn;
   const phaseLabel = activePhase ? (lang === 'zh' ? activePhase.labelZh : activePhase.labelEn) : null;
+  const livePlayersNow = interpolatePlayers(round, currentTime);
+  const focusedPlayer = focusedPlayerId
+    ? livePlayersNow.find((p) => p.id === focusedPlayerId) ?? null
+    : null;
+  const focusedPlayerKills = focusedPlayer
+    ? round.kills.filter((k) => k.killer === focusedPlayer.name && k.t <= currentTime).length
+    : 0;
+  const focusedPlayerUtils = focusedPlayer
+    ? round.abilities.filter((a) => a.playerName === focusedPlayer.name && a.t <= currentTime).length
+    : 0;
+  // Most recent kill within 2.4s for top-center VCT Broadcast Kill Banner
+  const recentKillBanner =
+    [...round.kills]
+      .reverse()
+      .find((k) => currentTime >= k.t && currentTime - k.t <= 2.4) ?? null;
   const liveSmokesForTactics: SmokeOccluder[] = getActiveAbilities(round, currentTime)
     .filter((a) => a.event.type === 'smoke')
     .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
@@ -2048,9 +2228,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
       <div
         ref={containerRef}
-        className="tactical-canvas-wrap"
+        className={`tactical-canvas-wrap ${!whiteboardOn && !rulerOn && hoveredPlayer ? 'can-focus-player' : ''}`}
         onMouseMove={handleCanvasMouseMove}
         onMouseLeave={handleCanvasMouseLeave}
+        onClick={handleCanvasClick}
       >
         <canvas ref={canvasRef} className="tactical-canvas" />
         <canvas
@@ -2101,6 +2282,80 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
               {lang === 'zh' ? '已侦测' : 'Spotted'} · {livePovReport.enemiesInFog}{' '}
               {lang === 'zh' ? '迷雾未知' : 'In Fog'}
             </span>
+          </div>
+        )}
+
+        {recentKillBanner && (
+          <div
+            className={`kill-broadcast-banner team-${recentKillBanner.killerTeam.toLowerCase()} ${recentKillBanner.firstBlood ? 'is-fb' : ''}`}
+          >
+            {recentKillBanner.firstBlood && (
+              <span className="kb-fb-pill">
+                {lang === 'zh' ? '首杀 FB' : 'FIRST BLOOD'}
+              </span>
+            )}
+            <span className={`kb-killer team-${recentKillBanner.killerTeam.toLowerCase()}`}>
+              {recentKillBanner.killer}
+            </span>
+            <span className="kb-weapon mono">
+              [{recentKillBanner.weapon}
+              {recentKillBanner.headshot ? ' · HS' : ''}]
+            </span>
+            <span className="kb-x">✕</span>
+            <span className={`kb-victim team-${recentKillBanner.victimTeam.toLowerCase()}`}>
+              {recentKillBanner.victim}
+            </span>
+          </div>
+        )}
+
+        {focusedPlayer && (
+          <div
+            className={`player-spotlight-hud team-${focusedPlayer.team.toLowerCase()}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ps-top">
+              <span
+                className="ps-role-pill"
+                style={{
+                  borderColor: ROLE_VISUALS[focusedPlayer.role].color,
+                  color: ROLE_VISUALS[focusedPlayer.role].color,
+                }}
+              >
+                {ROLE_VISUALS[focusedPlayer.role].glyph}{' '}
+                {lang === 'zh'
+                  ? ROLE_VISUALS[focusedPlayer.role].zh
+                  : focusedPlayer.role}
+              </span>
+              <span className="ps-name">
+                {focusedPlayer.name} · {focusedPlayer.agent}
+              </span>
+              {onSelectFocusPlayer && (
+                <button
+                  type="button"
+                  className="ps-close-btn"
+                  onClick={() => onSelectFocusPlayer(null)}
+                  title={lang === 'zh' ? '取消聚焦' : 'Clear Spotlight'}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <div className="ps-stats mono">
+              <span>
+                {focusedPlayer.alive
+                  ? `${Math.round(focusedPlayer.hp)} HP`
+                  : lang === 'zh'
+                    ? '已阵亡'
+                    : 'DEAD'}
+              </span>
+              <span>·</span>
+              <span>{focusedPlayer.weapon}</span>
+              <span>·</span>
+              <span>
+                {focusedPlayerKills}K / {focusedPlayerUtils}{' '}
+                {lang === 'zh' ? '技能' : 'Util'}
+              </span>
+            </div>
           </div>
         )}
 
@@ -2243,6 +2498,19 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         <span className="legend-item">
           <span className="legend-swatch swatch-spike" />
           <span>{lang === 'zh' ? '爆能器' : 'Spike'}</span>
+        </span>
+        <span className="legend-sep">|</span>
+        <span className="legend-item legend-role" style={{ color: '#F59E0B' }}>
+          <span>⚡{lang === 'zh' ? '决斗' : 'Duel'}</span>
+        </span>
+        <span className="legend-item legend-role" style={{ color: '#38BDF8' }}>
+          <span>◎{lang === 'zh' ? '先锋' : 'Init'}</span>
+        </span>
+        <span className="legend-item legend-role" style={{ color: '#A855F7' }}>
+          <span>☁{lang === 'zh' ? '控场' : 'Ctrl'}</span>
+        </span>
+        <span className="legend-item legend-role" style={{ color: '#10B981' }}>
+          <span>⛨{lang === 'zh' ? '哨位' : 'Sent'}</span>
         </span>
       </div>
     </div>

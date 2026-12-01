@@ -3455,3 +3455,222 @@ body,
   color: var(--text-secondary);
   text-align: right;
 }
+
+
+/* v3.0 VCT Broadcast Drama, Role Identity, Player Spotlight & Full-Match Controls */
+.tactical-canvas-wrap.can-focus-player {
+  cursor: pointer;
+}
+
+.kill-broadcast-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.kill-broadcast-banner.team-c9 {
+  border-color: rgba(0, 174, 239, 0.65);
+}
+
+.kill-broadcast-banner.team-opp {
+  border-color: rgba(255, 70, 85, 0.65);
+}
+
+.kill-broadcast-banner.is-fb {
+  border-color: rgba(250, 204, 21, 0.85);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.25);
+}
+
+.kb-fb-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.2);
+  color: #fde047;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.kb-killer.team-c9,
+.kb-victim.team-c9 {
+  color: #38bdf8;
+}
+
+.kb-killer.team-opp,
+.kb-victim.team-opp {
+  color: #fb7185;
+}
+
+.kb-weapon {
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.kb-x {
+  color: #facc15;
+  font-size: 11px;
+}
+
+.player-spotlight-hud {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(9, 13, 22, 0.92);
+  border: 1px solid rgba(250, 204, 21, 0.6);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+}
+
+.ps-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ps-role-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: rgba(15, 23, 42, 0.8);
+}
+
+.ps-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fef08a;
+}
+
+.ps-close-btn {
+  margin-left: 4px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 3px;
+}
+
+.ps-close-btn:hover {
+  color: var(--text-primary);
+}
+
+.ps-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.legend-sep {
+  color: rgba(148, 163, 184, 0.25);
+  font-size: 10px;
+}
+
+.legend-role {
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.match-scope-pill {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.climax-jump-btn {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(250, 204, 21, 0.12);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.38);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.climax-jump-btn:hover,
+.climax-jump-btn.active {
+  background: rgba(250, 204, 21, 0.24);
+  border-color: rgba(250, 204, 21, 0.72);
+}
+
+.round-pill.is-climax {
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.roster-row.clickable {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.roster-row.clickable:hover {
+  background: rgba(148, 163, 184, 0.08);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.roster-row.clickable.focused {
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.6);
+}
+
+.roster-role-glyph {
+  display: inline-block;
+  margin-right: 4px;
+  font-size: 10px;
+}
+
+.roster-role-glyph.role-duelist {
+  color: #f59e0b;
+}
+
+.roster-role-glyph.role-initiator {
+  color: #38bdf8;
+}
+
+.roster-role-glyph.role-controller {
+  color: #a855f7;
+}
+
+.roster-role-glyph.role-sentinel {
+  color: #10b981;
+}

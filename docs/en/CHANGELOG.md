@@ -186,3 +186,11 @@
 - Passed full **`1280×800` & `1440×900`** live E2E audit across real Sentinels vs Cloud9 Ascent (`Util`, `Op`, `Data`, `Brief` bookmark + unclipped `Export .md`) and **`5Hz` Cloud9 GC vs FlyQuest Red Haven** (**0 console errors**, **0 layout overflow**, `54px` header, `32×32px` logo).
 - Fixed the final RC audit finding immediately: scoped **Coach Bookmarks & Pinned Snapshots per `series.id`** so switching between matches never leaks notes across maps while preserving each match's film reel on return.
 - Verified **49/49 Vitest PASS**, **0 TypeScript/Vite build errors**, `verify:license` PASS (zero licensed GRID data in git), tagged **`v2.9`**, and pushed to GitHub & GitHub Pages.
+
+
+## v3.0 — VCT Broadcast Drama FX, Role Identity Badges & Click-to-Spotlight Player Focus (Audited & Archived)
+- **Instant Role Identity on Map & Roster**: Added color-coded Role micro-badges (`⚡ Duelist`, `◎ Initiator`, `☁ Controller`, `⛨ Sentinel`) to every alive map token, `LIVE ROSTER` row, and the single-row Legend strip, plus clean bottom-left `OP / OD` heavy-weapon pips.
+- **Click-to-Spotlight Player Focus**: Clicking any player on the 2D canvas or in `LIVE ROSTER` spotlights that player with a golden halo, an extended **15-second golden movement trail**, dimmed background tokens, and a bottom-right **Player Spotlight HUD card** showing role, agent, HP, weapon, and round kills/utility.
+- **Broadcast Gunfight Tracer & Kill Banner**: Fresh eliminations (`0–1.4s`) now fire glowing white-cored muzzle tracer bolts and expanding shockwave rings (double gold burst on First Blood / Headshot / Operator kills), paired with a crisp top-center **`FIRST BLOOD · Killer [Weapon · HS] ✕ Victim`** broadcast banner.
+- **Full-Match Scope Pill & `★ Top Drama` Jump**: Added explicit **`FULL MATCH · 22R`** / **`MULTI-MATCH · 43R`** indicators and a 1-click **`★ Top Drama R#`** button jumping directly to the highest-action full-buy/clutch round.
+- Verified **49/49 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1440×900` live visual audit (**0 console errors**).
