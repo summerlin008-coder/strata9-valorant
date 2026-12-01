@@ -847,7 +847,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v3.4</span>
+              <span className="version-pill">v3.5</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz

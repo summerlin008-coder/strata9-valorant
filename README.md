@@ -17,14 +17,16 @@ Existing workflows split that work across three separate tools — a stats dashb
 2. **Category 1 — Utility Placement & 3D Aim-Ray Intelligence (`Util` tab)** — Prioritizes defensive **Placeables** (Vyse `Shear`/`Arc Rose`, Cypher `Trapwire`/`Spycam`, Killjoy `Turret`/`Alarmbot`, Chamber, Deadlock) alongside Recons, Smokes, Stalls, and Flashes. Projects `Cast Position → 3D Aim Vector → Wall-Occluded Inferred Landing`, calculates exact `n/N` round ratios, supports **Opponent Scout ↔ Cloud9 Self-Scout**, and emits actionable `COUNTER` / `SELF-FIX` callouts with 1-click **Jump to Proof**.
 3. **Category 1 — Operator & Odin Tendency Profiler (`Op` tab)** — Tracks possession rate across rounds, holder transitions (e.g., `zekken` Operator + `Zellsis` Odin on Sentinels Ascent), time-window aggressive vs. passive angle splits (`0–20s / 20–40s / 40s+`), and renders wall-occluded sniper sightline beams directly on the minimap.
 4. **Multi-Match Cross-Series Aggregation** — Combines multiple official GRID games on the same map into one unified sample (e.g., merging Sentinels + G2 Esports Ascent into a 43-round dataset, or 100 Thieves + FlyQuest Red Haven into 44 rounds) so scouting statistics carry real sample size.
-5. **Tactical War-Room Clarity (Never "10 Dots Brawling")** —
+5. **Broadcast-Grade Clarity & Clean-First Commercial UX (Never "10 Dots Brawling")** —
+   - **Clean-First Default + Progressive `Layers ▾` Menu**: Opens in a calm, uncluttered **`Clean`** view with four color-coded **Role Identity Badges** (`⚡ Duelist`, `◎ Initiator`, `☁ Controller`, `⛨ Sentinel`), bottom-left `OP / OD` heavy-weapon pips, a **Plain-Language Live Play-by-Play Story Bar**, and glowing **VCT Broadcast Kill FX** (white-cored muzzle tracer bolts, elimination shockwave rings, and top-center `FIRST BLOOD` banners). Switch to **`Tactical`** or open **`Layers ▾`** on demand.
+   - **Click-to-Spotlight Player Focus**: Click any player on the map or in `LIVE ROSTER` to dim background noise, trace their extended **15-second golden breadcrumb path**, and open a dedicated Role Telemetry Card.
    - **Wall- & Smoke-Occluded 2D LOS Raycasting** built from Riot's `256×256` walkable alpha masks, plus architectural blueprint wall-edge contours and an interactive **Distance & Rotate-Time Ruler** (`Knife 6.75 m/s`, `Rifle 5.40 m/s`, `Walk 3.38 m/s`).
    - **Live Tactical Structure Layer**: geometric Crossfire pairs (`32°–148°` overlapping angles), Trade-Pair spacing tethers (`≤12.5m`), Solo Anchor / Lurker halos (`≥25m`), Kill trade-chain annotations (`TRADED +1.4s / UNTRADED`), and live local-overload + rotate-ETA reasoning.
    - **Coach Fog-of-War POV (`ALL | C9 POV | OPP POV`)**: hides unspotted enemies behind walls/smokes and degrades stale intel into dashed `? LKP (Xs)` ghosts, paired with a dual-team **Utility & Resource Budget** strip and live **Ultimate Orb** tracking.
    - **Live Territory Control Wash**: real-time `64×64` corridor-masked space ownership (`C9 Cyan` vs `OPP Coral` vs `Contested Amber` frontlines).
-   - **Live Win-Probability Sparkline & `KEY SWINGS` Turning Points**: auto-detects First Bloods, Trade Swings, Spike Plants, Fake Defuses, and `1vX` Clutches.
-6. **Head-Coach Film Room (`B` Hotkey, Same-Frame Whiteboard & Markdown Export)** — Pause at any millisecond, draw counter-arrows/smokes directly on the live frame, drop tagged **Coach Bookmarks** (`Over-Rotation`, `Crossfire`, `Lurk Value`, `Op Punish`, `Spacing / Trade`, `Post-Plant`) with auto-captured PNG snapshots, jump back with one click, and download a complete **Markdown Coaching Dossier (`.md`)**.
-7. **Full Bilingual Support (`EN / 中文`) & 12 Film-Room Hotkeys (`?`)** — Instant UI toggle between English and Chinese, plus a 6-step **`▶ Auto Tour`** walkthrough.
+   - **Smart Round Filters, `★ Top Drama` Jump & `KEY SWINGS` Win-Probability Scrubber**: Filter 22–44 round matches by `ALL | OP | FULL | 1vX | C9 W`, jump straight to the highest-drama full-buy round, or click auto-detected First Bloods, Trade Swings, Spike Plants, Fake Defuses, and `1vX` Clutches.
+6. **Head-Coach Film Room (`B` Hotkey, Same-Frame Whiteboard & Markdown Export)** — Pause at any millisecond, draw counter-arrows/smokes directly on the live frame, drop per-match tagged **Coach Bookmarks** (`Over-Rotation`, `Crossfire`, `Lurk Value`, `Op Punish`, `Spacing / Trade`, `Post-Plant`) with auto-captured PNG snapshots, jump back with one click, and download a complete **Markdown Coaching Dossier (`.md`)**.
+7. **Full Bilingual Support (`EN / 中文`), 3-Step Quick Guide (`?`) & Choreographed Broadcast Director Tour** — Instant UI toggle between English and Chinese, 12 film-room hotkeys, and an interactive 6-beat **`▶ Auto Tour`** with manual `Next ⏭` pacing.
 
 ---
 
@@ -52,7 +54,7 @@ Then run `npm run dev` in `strata9-valorant` (or set `STL_DATA_DIR=/path/to/stl-
 
 ### 3. Tests, Production Build & License Guard
 ```bash
-npm test              # 13 Vitest suites, 45+ assertions
+npm test              # 15 Vitest suites, 54 assertions
 npm run build         # TypeScript strict check (tsc -b) + Vite bundle
 npm run verify:license # Verifies zero GRID .zst/.jsonl data files exist in git
 ```

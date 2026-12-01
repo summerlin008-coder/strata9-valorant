@@ -3988,6 +3988,7 @@ body,
 /* v3.4 Broadcast Director Tour Interactive Controls */
 .tour-narrator-pill {
   pointer-events: auto;
+  bottom: 204px;
 }
 
 .tour-step-btn {

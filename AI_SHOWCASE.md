@@ -2,7 +2,7 @@
 
 > **Submission Track:** Cloud9 × JetBrains: Sky's The Limit Hackathon 2026 — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) + Bonus Prize (`Best AI-Powered Workflow Story`).
 
-Most hackathon projects write code first and patch bugs on the last night. Strata9 took the opposite route: **18 tagged versions (`v0.1` → `v2.8`)**, where every single iteration ran through a tight four-step loop — design hypothesis → TypeScript implementation → Vitest mathematical verification → live `1280×800` browser visual audit — before moving to the next commit.
+Most hackathon projects write code first and patch bugs on the last night. Strata9 took the opposite route: **25 tagged versions (`v0.1` → `v3.5`)**, where every single iteration ran through a tight four-step loop — design hypothesis → TypeScript implementation → Vitest mathematical verification (**15 suites / 54 assertions**) → live `1280×800` & `1440×900` browser visual audit — before moving to the next commit.
 
 This document records how AI-assisted engineering and JetBrains WebStorm project tooling were used together, what broke along the way, and which real bugs the workflow caught before they ever reached a judge's screen.
 

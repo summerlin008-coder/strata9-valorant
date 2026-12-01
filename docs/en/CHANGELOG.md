@@ -220,3 +220,9 @@
   - `1/6` Clean Film on `★ Top Drama` round firing live `FIRST BLOOD` FX → `2/6` Player Spotlight on the active Operator/Duelist with 15s golden trail → `3/6` `Tactical` War Room + `OPP POV` Fog-of-War contrast → `4/6` Category 1 Placeables & 3D Aim Rays → `5/6` Category 1 Operator/Odin Profiler → `6/6` Same-Frame Whiteboard Counter pinned into `Brief`.
 - Added interactive **`Next ⏭` / `Finish ✓`** and `✕` controls inside the narrator pill so presenters and screen recorders can advance beats in lockstep with live voiceover.
 - Verified **54/54 Vitest PASS**, **0 build errors**, `verify:license` PASS.
+
+
+## v3.5 — Commercial Polish Milestone, Full E2E Visual Audit & Docs Sync (Final Release)
+- Synchronized `README.md` and `AI_SHOWCASE.md` across all 25 tagged releases (`v0.1` → `v3.5`), documenting the Clean-first UX, Role Badges, Player Spotlight, VCT Kill FX, Live Story Narration, Smart Round Filters, and Broadcast Director Tour.
+- Passed final `1440×900` E2E live browser audit verifying Clean default + Live Story bar, Smart Round filters (`OP / ALL`), 3-Step Quick-Start Guide (`?`), and Choreographed 6-beat Director Tour + `Next ⏭` pacing (**0 console errors, 0 layout overflow**).
+- Verified **15 suites / 54/54 Vitest PASS**, **0 TypeScript/Vite build errors**, and **0 licensed GRID files across the entire git history**; tagged **`v3.5`** and deployed to GitHub & GitHub Pages.
