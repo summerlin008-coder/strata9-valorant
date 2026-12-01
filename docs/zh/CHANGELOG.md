@@ -172,3 +172,11 @@
 - 实机复检确认 `S9` 图标已恢复 `32×32px`、顶栏稳定 `54px` 单行、`F` 键切视角与 `?` 快捷键浮窗 0 报错无裁切。
 - 全量 **45/45 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过，`1280×800` 实机 **0 控制台报错**。
 - **下一轮（v2.8 · 第 9/10 轮）核心改动**：补齐 **JetBrains WebStorm 工程配置（`.idea/`）**、撰写面向 $1,000 加分赛道的 **`AI_SHOWCASE.md`**，并以严苛的去 AI 腔标准重写中英双语主文档（`README.md`、`docs/zh/`、`docs/en/`）全面对齐 `v2.x` 最终架构。
+
+
+## v2.8 — JetBrains WebStorm 集成（`.idea/`）、`AI_SHOWCASE.md` 与双语文档全面去 AI 腔重写（已存档 · 第 9/10 轮）
+- 新增去隐私化、可直接共享的 JetBrains WebStorm 项目与运行配置（`.idea/strata9-valorant.iml`、`modules.xml`、`vcs.xml`、`runConfigurations/Dev_Server.xml`、`Vitest_Suite.xml`、`Verify_License.xml`），并在 `.gitignore` 中排除 `.idea/workspace.xml`。
+- 撰写面向 $1,000 加分赛道（`Best AI-Powered Workflow Story`）的 **`AI_SHOWCASE.md`**，用真实工程事实记录 18 个迭代版本的四步闭环、实机抓出的 6 个硬核 Bug（含 Game 2 状态泄漏、23% 白板偏移、22 回合 2537px 爆宽、OPP POV 迷雾泄露、大招球遮挡与 `S9` Logo 拉伸）及 JetBrains + Vitest 工程协作边界。
+- 严格按真人去 AI 腔标准全面重写 `README.md`、`docs/zh/01_RESEARCH_AND_PRD.md`、`docs/zh/02_TECH_SPEC.md`、`docs/en/01_RESEARCH_AND_PRD.md`、`docs/en/02_TECH_SPEC.md`，100% 对齐 `v2.x` 最终实装能力与零 GRID 分发合规策略。
+- 全量 **45/45 单测 PASS**，`tsc -b && vite build` **0 报错**，`verify:license` 通过。
+- **下一轮（v2.9 · 第 10/10 轮 · 商业发布候选终检）核心改动**：执行 **`1280×800` 与 `1440×900` 双分辨率全视图端到端大考**（覆盖真实 Ascent、5Hz Cloud9 GC Haven、`OPP POV`、`Util` 3D 射线、`Op` 狙击画像、`Data`、`Brief` 导出、中文模式与 `▶ Auto Tour`），修净全部终检微瑕、补齐最终单测至 `48+` 项、打标 **`v2.9`** 并核验 GitHub Pages 线上发布。

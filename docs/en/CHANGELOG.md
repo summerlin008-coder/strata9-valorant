@@ -171,3 +171,11 @@
 - Live-verified `32×32px` `S9` logo restoration, `54px` single-row `.top-bar`, `F`-key POV cycling, and centered `?` shortcuts modal at `1280×800` with **0 console errors**.
 - Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS.
 - **Next iteration (`v2.8` · Round 9/10) focus:** **JetBrains WebStorm Project Config (`.idea/`)**, concrete Anti-AI-Slop **`AI_SHOWCASE.md`** (targeting the \$1,000 `Best AI-Powered Workflow Story` bonus prize), and full bilingual documentation rewrite (`README.md`, `docs/zh/`, `docs/en/`) aligned with the finished `v2.x` system.
+
+
+## v2.8 — JetBrains WebStorm Integration (`.idea/`), `AI_SHOWCASE.md` & Bilingual Docs Rewrite (Archived · Round 9/10)
+- Committed clean, secret-free JetBrains WebStorm project metadata and shared run configurations under `.idea/` (`strata9-valorant.iml`, `modules.xml`, `vcs.xml`, `runConfigurations/Dev_Server.xml`, `Vitest_Suite.xml`, `Verify_License.xml`) while ignoring `.idea/workspace.xml`.
+- Authored **`AI_SHOWCASE.md`** for the \$1,000 `Best AI-Powered Workflow Story` bonus track, documenting the 4-step iterative engineering loop across 18 tagged releases and 6 concrete bugs caught and locked down with unit tests or DOM checks.
+- Rewrote `README.md`, `docs/zh/01_RESEARCH_AND_PRD.md`, `docs/zh/02_TECH_SPEC.md`, `docs/en/01_RESEARCH_AND_PRD.md`, and `docs/en/02_TECH_SPEC.md` in crisp, grounded prose matching the full `v2.x` architecture and strict GRID zero-redistribution compliance.
+- Verified **45/45 Vitest PASS**, **0 build errors**, `verify:license` PASS.
+- **Next iteration (`v2.9` · Round 10/10 · Commercial Release Candidate) focus:** Full **multi-viewport (`1280×800` & `1440×900`) end-to-end visual audit** across real VCT Ascent, `5Hz` Cloud9 GC Haven, `OPP POV`, `Util`, `Op`, `Data`, `Brief` export, `中文` mode, and `▶ Auto Tour`; expand unit coverage to `48+` tests; tag **`v2.9`** and verify GitHub Pages deployment.

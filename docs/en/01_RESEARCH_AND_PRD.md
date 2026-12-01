@@ -1,79 +1,50 @@
-# Strata9 — Research & Product Requirements (v0.1)
+# Strata9 — Product Research & Requirements (v2.x)
 
-## The Real Bottleneck in Pro VALORANT Prep
+## 1. The Actual Problem in Tier-1 VALORANT Prep
 
-Tier-1 VALORANT coaching staffs — including Cloud9's prep staff and VCT analysts — do not suffer from a shortage of data. They suffer from compression loss.
+Talk to VCT analysts or assistant coaches between match days and the bottleneck is never "we need more charts." It is compression.
 
-After a single BO3, an analyst can pull dozens of habits out of VODs and stat portals: an Omen lurking smoke at 0:42, an occasional eco push mid, a late-round fake on B. None of that survives intact inside a player's head on stage. A head coach's real job during pre-match prep is boiling 15 hours of VOD review down to **three actionable rules per map**: what the opponent reliably does under a specific condition, and the lowest-comms counter to break it.
+With 24 to 48 hours before a Bo3, a staff can pull gigabytes of GRID telemetry, yet five players on stage can reliably retain at most **3 tactical rules per map**, backed by two specific spatial reads:
+- Where does the opponent's Sentinel (Vyse, Cypher, Killjoy) repeatedly anchor defensive **Placeables**, and where do their mid-round projectiles actually land?
+- When the opponent buys an **Operator or Odin**, do they post aggressively in `0–20s`, hold mid-round timings in `20–40s`, or lock post-plants after `40s`?
 
-Today, that workflow is split across three disconnected tools:
+Existing workflows force coaches to juggle three disconnected tools:
+- **Stats portals (VLR.gg / RIB.gg)** show percentages without wall geometry, sightlines, or crossfire structure.
+- **Basic 2D replay viewers** animate ten dots without fog of war, trade spacing, territory fronts, or utility budgets — making tactical defaults look like ten players mob-brawling.
+- **Static tactical boards (ValoPlant)** let coaches draw counter-strats, but have zero link back to real match timestamps or proof rounds.
 
-| Benchmark Tool | Where It Wins | Where Coaches Lose Time |
-| :--- | :--- | :--- |
-| **RIB.gg** | Best-in-class 2D spatial replay (200ms ticks) synced with official VCT VODs | **Read-only.** When a coach spots a tell, they screenshot it and jump to another app to sketch a counter; ingesting raw custom GRID telemetry isn't native. |
-| **ValoPlant** | Best tactical whiteboard, execute drawing, and lineup sharing | **Blind to live match telemetry.** Boards start empty; analysts still tag rounds by hand in Notion or Excel before redrawing them. |
-| **VLR.gg** | Fast macro lookup for rosters, map pools, and match history | **Zero spatial layer.** Box scores cannot show where an opponent takes first-30s map control or when key utility drops. |
-
-RIB.gg shows what happened. ValoPlant lets you draw what to do next. The bridge between the two — turning raw GRID telemetry into high-confidence **If / Then** anti-strats and sketching the counter directly over the proof frame — is still manual grunt work.
-
-**Strata9** closes that gap inside one browser workspace: **GRID 2D spatial replay + automated If/Then scouting rules + an interactive coach whiteboard on the exact same canvas.**
+Strata9 fuses all three into a single film room: **Real GRID `.jsonl.zst` telemetry + Category 1 Utility & Operator scouting + War-Room clarity layers + Same-Frame Coach Whiteboard & Bookmarks.**
 
 ---
 
-## Coach & Staff Personas
+## 2. Category 1 Alignment & Core Capabilities
 
-1. **Head Coach**
-   - *When:* 48 hours pre-match and quick tactical refreshers between maps.
-   - *Need:* Strip away noise. Surface only high-sample tendencies with clear context (economy, side, timing), and let the coach pause any proof round to draw a counter-setup right over the live frame.
-2. **Tactical Analyst**
-   - *When:* Immediately after pulling GRID JSONL match telemetry.
-   - *Need:* Drop in a JSONL file and get site-hit splits, first-30s default footprints, utility cast histograms, and economy win rates without manual spreadsheet tagging.
-3. **In-Game Leader (IGL)**
-   - *When:* Final 10-minute match-day walkthrough.
-   - *Need:* One clean 3-rule brief per map — clear trigger, concise callout, zero cognitive overload.
+Built for **Cloud9 × JetBrains: Sky's The Limit Hackathon 2026** — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) and the \$1,000 bonus track (`Best AI-Powered Workflow Story`).
 
----
+### 2.1 Official GRID Telemetry & Multi-Series Aggregation
+- Streams official `.jsonl.zst` feeds plus 3D Ability Supplements (`val-ability-supplements/*.jsonl.zst`) for both `1Hz` VCT Americas and `5Hz` Game Changers / Masters series.
+- Supports all 12 official Riot top-down minimaps using Riot's coordinate transform (`283/283` positions verified walkable on real Sentinels vs Cloud9 Ascent telemetry).
+- **Multi-Series Cross-Match Aggregation**: Merges multiple official games on the same map (e.g., Sentinels + G2 Esports Ascent = 43 rounds; 100T + FlyQuest Red Haven = 44 rounds) so `Util`, `Op`, and `Scout` reflect pro-grade sample sizes.
+- **Zero-Redistribution Compliance**: Reads local data strictly from a sibling `stl-hackathon-2026-grid-starter` checkout via Vite's read-only bridge, or via browser-local `.jsonl.zst` drag-and-drop. Zero licensed files exist in git.
 
-## Core Capabilities (Delivered Iteratively)
+### 2.2 Category 1 Pillar A — Utility Placement & 3D Aim-Ray Intelligence (`Util`)
+- **Placeables-First Priority**: Surfaces Vyse (`Shear`, `Arc Rose`), Cypher (`Trapwire`, `Spycam`), Killjoy (`Turret`, `Alarmbot`, `Nanoswarm`), Chamber, and Deadlock setups first, alongside Recon, Smoke, Stall, and Flash casts.
+- **3D Cast → Landing Projection**: Uses supplement cast coordinates and 3D aim vectors (with `gap_exceeded` fallback) to project landing zones inside wall geometry.
+- **Opponent Scout ↔ Cloud9 Self-Scout**: Reports exact `n/N` round frequencies, emits `COUNTER` / `SELF-FIX` callouts, and links every cluster to 1-click **Jump to Proof**.
 
-### 1. GRID JSONL Telemetry Parser & Realistic Pro Match Dataset
-- Parses official GRID-style VALORANT JSONL streams (`position`, `aim` view angles, `ability`/`cast`, kills, spike plant/defuse, round economy).
-- Ships with realistic, multi-round **Ascent** and **Haven** pro series telemetry (Cloud9 vs. Opponent across pistol, eco, force, and full-buy rounds) so judges can evaluate every workflow in one click.
+### 2.3 Category 1 Pillar B — Operator & Odin Tendency Profiler (`Op`)
+- Tracks heavy-weapon round presence (`Operator` and `Odin`) and holder shifts across rounds (e.g., Sentinels' `zekken` Operator + `Zellsis` Odin split).
+- Breaks down aggressive vs. passive angle frequency across **`0–20s / 20–40s / 40s+`** windows and projects wall-occluded sniper sightline beams onto the minimap.
 
-### 2. 60fps 2D Tactical Minimap Replay + Live Whiteboard Overlay
-- **Fluid playback:** Smooth frame interpolation of player positions, directional **aim cones** from GRID aim telemetry, movement trails, timed ability zones (smokes, flashes, mollies), kill vectors, and spike states.
-- **Scrubbable event timeline:** Markers for first blood, utility clusters, plant, and clutch moments — zero-jank scrubbing and instant click-to-seek.
-- **Same-frame Coach Whiteboard:** Pause any timestamp, toggle Whiteboard Mode, sketch counter-arrows, smoke rings, and danger zones directly over the telemetry frame, and pin the snapshot to a Counter-Strat Card.
+### 2.4 Tactical Clarity Over "10 Dots Brawling"
+Five deterministic analysis layers run live on every frame:
+1. **Wall- & Smoke-Occluded 2D LOS + Rotate-Time Ruler**: Extracts a `256×256` walkable mask and blueprint wall contours from official Riot PNGs; drag between any two callouts to measure real meters and Knife (`6.75 m/s`), Rifle (`5.40 m/s`), and Walk (`3.38 m/s`) rotate times.
+2. **Tactical Structure (`Tactics`)**: Detects geometric **Crossfire Pairs (`32°–148°`)**, **Trade-Pair Spacing (`≤12.5m`)**, **Solo Anchor / Lurker Halos (`≥25m`)**, **Kill Trade Chains (`TRADED +Xs / UNTRADED`)**, and live formation overload + rotate ETA reasoning.
+3. **Coach Fog-of-War POV (`ALL | C9 POV | OPP POV`) & Utility Budget**: Masks unspotted enemies behind walls/smokes or degrades stale intel to dashed `? LKP (Xs)` ghosts with zero fog leakage; displays dual-team remaining utility charges and live Ultimate Orb captures.
+4. **Live Territory Control Wash (`Territory`)**: Real-time `64×64` corridor-masked space control (`C9 Cyan` vs `OPP Coral` vs `Contested Amber` frontlines).
+5. **Live Win-Probability Sparkline & `KEY SWINGS`**: Auto-tags First Bloods, Trade Swings, Plants, Fake Defuses, and `1vX` Clutches for instant jumping.
 
-### 3. Signal-First "Top 3 Rules" If/Then Anti-Strat Engine
-- Automatically mines GRID rounds into crisp, player-digestible rules ranked by confidence and round impact:
-  - **IF (Trigger):** e.g., *Opponent ATK full-buy drops Smoke + Recon at A-Main within 0:00–0:14.*
-  - **Evidence:** Exact frequency (`5 / 6 rounds`, `83%`), map & economy context.
-  - **THEN (Counter Call):** One-line tactical response for the IGL.
-  - **Jump to Proof:** Single click seeks the 2D replay straight to the exact proof round and timestamp.
-
-### 4. Spatial Heatmap Overlays & Economy / Utility Telemetry
-- One-click map overlays: **Opening Duel Hotspots**, **First-30s Default Footprint**, and **Utility Cast Clusters**.
-- Compact side panel: A/B/C site hit rates, Pistol/Eco/Force/Full-Buy win rates, and utility timing histogram (`0:00–1:40`).
-
-### 5. Match-Day 3-Rule Brief & Guided Demo Mode
-- Clean single-screen briefing view combining pinned whiteboard snapshots and Top 3 rules for match-day handoff.
-- Dedicated optional guided demo walkthrough in later iterations for effortless judge evaluation.
-
----
-
-## Design & Fluency Bar
-
-- **Visual language:** Tactical dark slate inspired by VCT broadcast HUDs and Linear's clean density — Cloud9 Sky Blue (`#00AEEF`) for friendly telemetry, VALORANT Coral (`#FF4655`) for opponent threats, Emerald for confirmed counter-calls.
-- **Single-viewport ergonomics:** 2D tactical stage + scrubber left/center, tabbed scouting/analytics/briefing rail on the right — zero awkward empty columns or forced scrolling on desktop.
-- **Hard performance bar:** 60fps Canvas playback, flicker-free scrubbing, continuous Bresenham whiteboard strokes, zero console errors.
-
----
-
-## Versioned Iteration Plan
-
-- **`v0.1` (Current):** Pro coach research, competitor tear-down, bilingual PRD & Tech Spec archived.
-- **`v0.2`:** Project scaffold, GRID JSONL parser, Ascent/Haven pro telemetry generator, 60fps 2D Canvas replay engine, unit test suite.
-- **`v0.3`:** Same-frame Coach Whiteboard, automated Top 3 If/Then engine, spatial heatmaps, Match-Day Brief, first live visual audit & UI polish pass.
-- **`v0.4`:** Interaction fluency refinement, edge-case hardening, responsive check, dedicated guided demo walkthrough.
-- **`v1.0`:** GitHub Pages deployment, live walkthrough demo video, Devpost submission for Cloud9 × JetBrains.
+### 2.5 Head-Coach Film Room, Same-Frame Whiteboard & Export
+- Press **`B`** at any millisecond to pause, drop a tagged **Coach Bookmark** (`Over-Rotation`, `Crossfire`, `Lurk Value`, `Op Punish`, `Spacing / Trade`, `Post-Plant`) with an auto-captured PNG frame thumbnail, jump back in one click, and download a full **Markdown Coaching Dossier (`.md`)**.
+- Draw pixel-calibrated arrows, smokes, and threat zones directly on top of the paused replay frame and pin composite PNG snapshots to the `Brief` tab.
+- Full **`EN / 中文`** toggle, 12 film-room hotkeys (`?` overlay), and a 6-step **`▶ Auto Tour`** walkthrough.

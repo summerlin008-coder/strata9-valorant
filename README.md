@@ -1,74 +1,124 @@
-# Strata9
+# Strata9 — VALORANT Tactical Scouting, Utility Placement & Operator Profiler
 
-Tactical 2D replay, automated opponent scouting, and live whiteboard counter-stratting for **VALORANT** coaching staffs (built around Cloud9's match-prep workflow).
+> **Cloud9 × JetBrains: Sky's The Limit Hackathon 2026** — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) + Bonus Track (`Best AI-Powered Workflow Story`)
+
+**Live Static Demo (Zero Setup):** https://summerlin008-coder.github.io/strata9-valorant/  
+**Bilingual Docs:** [English PRD & Architecture](docs/en/01_RESEARCH_AND_PRD.md) · [中文产品与架构文档](docs/zh/01_RESEARCH_AND_PRD.md) · [AI Workflow Story](AI_SHOWCASE.md) · [Changelog (EN)](docs/en/CHANGELOG.md) / [迭代日志 (中文)](docs/zh/CHANGELOG.md)
+
+---
 
 ## Why Strata9 Exists
 
-Coaches preparing for an opponent currently bounce between three disconnected tools:
+Between VCT matches, coaching staffs don't suffer from a shortage of numbers. They suffer from a compression problem: turning gigabytes of raw GRID event streams into **3 concrete match-day rules**, exact **Sentinel/utility counter-setups**, and **Operator punish windows** that five players can execute under LAN pressure.
 
-- **2D Replay & Telemetry (RIB.gg-style):** Great for watching movement, opening duels, and utility timing, but you cannot draw counter-setups directly on top of a live round frame and pin them into a match brief.
-- **Tactical Strat Boards (ValoPlant-style):** Good for drawing arrows and smokes on static map images, but disconnected from real match telemetry, economy splits, and round timestamps.
-- **Spreadsheets & VOD Scrubbing:** Finding an opponent's early-round tell (e.g., *Omen smoke + Sova recon in A-Main before 0:15*) means manually scrubbing dozens of rounds.
+Existing workflows split that work across three separate tools — a stats dashboard for numbers, a 2D replay viewer for VOD checks, and a static tactical board for drawing counter-strats. Strata9 puts the entire coaching film room into one screen:
 
-Strata9 merges 60fps 2D match replay, deterministic rule-based scouting with 1-click **Jump to Proof**, heatmaps, and an aligned tactical whiteboard into a single browser workspace.
+1. **Real Official GRID `.jsonl.zst` + 3D Ability Supplement Engine** — Streams official VCT Americas (`1Hz`) and Game Changers / Masters (`5Hz`) matches directly from a local sibling `stl-hackathon-2026-grid-starter` directory (zero licensed data committed to git) or via drag-and-drop `.jsonl.zst` upload in the browser, with full 12-map Riot minimap projection (`ascent`, `haven`, `pearl`, `lotus`, `icebox`, `sunset`, `bind`, `split`, `abyss`, `corrode`, `fracture`, `breeze`).
+2. **Category 1 — Utility Placement & 3D Aim-Ray Intelligence (`Util` tab)** — Prioritizes defensive **Placeables** (Vyse `Shear`/`Arc Rose`, Cypher `Trapwire`/`Spycam`, Killjoy `Turret`/`Alarmbot`, Chamber, Deadlock) alongside Recons, Smokes, Stalls, and Flashes. Projects `Cast Position → 3D Aim Vector → Wall-Occluded Inferred Landing`, calculates exact `n/N` round ratios, supports **Opponent Scout ↔ Cloud9 Self-Scout**, and emits actionable `COUNTER` / `SELF-FIX` callouts with 1-click **Jump to Proof**.
+3. **Category 1 — Operator & Odin Tendency Profiler (`Op` tab)** — Tracks possession rate across rounds, holder transitions (e.g., `zekken` Operator + `Zellsis` Odin on Sentinels Ascent), time-window aggressive vs. passive angle splits (`0–20s / 20–40s / 40s+`), and renders wall-occluded sniper sightline beams directly on the minimap.
+4. **Multi-Match Cross-Series Aggregation** — Combines multiple official GRID games on the same map into one unified sample (e.g., merging Sentinels + G2 Esports Ascent into a 43-round dataset, or 100 Thieves + FlyQuest Red Haven into 44 rounds) so scouting statistics carry real sample size.
+5. **Tactical War-Room Clarity (Never "10 Dots Brawling")** —
+   - **Wall- & Smoke-Occluded 2D LOS Raycasting** built from Riot's `256×256` walkable alpha masks, plus architectural blueprint wall-edge contours and an interactive **Distance & Rotate-Time Ruler** (`Knife 6.75 m/s`, `Rifle 5.40 m/s`, `Walk 3.38 m/s`).
+   - **Live Tactical Structure Layer**: geometric Crossfire pairs (`32°–148°` overlapping angles), Trade-Pair spacing tethers (`≤12.5m`), Solo Anchor / Lurker halos (`≥25m`), Kill trade-chain annotations (`TRADED +1.4s / UNTRADED`), and live local-overload + rotate-ETA reasoning.
+   - **Coach Fog-of-War POV (`ALL | C9 POV | OPP POV`)**: hides unspotted enemies behind walls/smokes and degrades stale intel into dashed `? LKP (Xs)` ghosts, paired with a dual-team **Utility & Resource Budget** strip and live **Ultimate Orb** tracking.
+   - **Live Territory Control Wash**: real-time `64×64` corridor-masked space ownership (`C9 Cyan` vs `OPP Coral` vs `Contested Amber` frontlines).
+   - **Live Win-Probability Sparkline & `KEY SWINGS` Turning Points**: auto-detects First Bloods, Trade Swings, Spike Plants, Fake Defuses, and `1vX` Clutches.
+6. **Head-Coach Film Room (`B` Hotkey, Same-Frame Whiteboard & Markdown Export)** — Pause at any millisecond, draw counter-arrows/smokes directly on the live frame, drop tagged **Coach Bookmarks** (`Over-Rotation`, `Crossfire`, `Lurk Value`, `Op Punish`, `Spacing / Trade`, `Post-Plant`) with auto-captured PNG snapshots, jump back with one click, and download a complete **Markdown Coaching Dossier (`.md`)**.
+7. **Full Bilingual Support (`EN / 中文`) & 12 Film-Room Hotkeys (`?`)** — Instant UI toggle between English and Chinese, plus a 6-step **`▶ Auto Tour`** walkthrough.
 
-## Key Capabilities
+---
 
-- **60fps 2D Tactical Replay:** Interpolated player positions, movement trails, directional aim cones, killfeed/utility log, and spike events across **Ascent** and **Haven**.
-- **GRID JSONL Ingestion:** Drop in `.jsonl` / `.json` match telemetry via **Import GRID JSONL** (`src/engine/gridParser.ts`).
-- **Rule-Based Scouting Engine:** Automatically surfaces opponent tells (e.g., early A-Main utility commitments, eco tendencies, first-blood conversion) with **Jump to Proof** seeking straight to the exact round, timestamp, and map zone (`src/engine/scouting.ts`).
-- **Aligned Tactical Whiteboard & Heatmaps:** Toggle **Duels**, **30s Default**, and **Utility** heatmaps, draw arrows/pen/smokes/zones using shared normalized viewport math (`src/maps/mapViewport.ts`), and **Pin to Brief** as composite PNG snapshots.
-- **Analytics & Match Brief:** Site splits, economy win rates, utility timing histogram, and printable/exportable brief.
-- **1-Click Auto Tour & Bilingual UI (`EN / 中文`):** Built-in 5-step guided walkthrough (`▶ Auto Tour`) and instant `EN / 中文` toggle.
+## Quick Start
 
-## Architecture
-
-```text
-src/
-├── components/
-│   ├── TacticalMapCanvas.tsx   # Dual-canvas 60fps replay + normalized whiteboard + docked stage bar
-│   ├── TimelineScrubber.tsx    # Round selector, play/pause, speed, and scrub bar
-│   ├── ScoutingPanel.tsx       # Automated scouting rules + Jump to Proof
-│   ├── AnalyticsPanel.tsx      # Site splits, economy win rates, utility timing histogram
-│   └── BriefPanel.tsx          # Pinned composite PNG snapshots & match prep summary
-├── engine/
-│   ├── gridParser.ts           # GRID JSONL parser & 60fps player/ability interpolation
-│   ├── scouting.ts             # Opponent pattern detection & heatmap aggregation
-│   └── sampleData.ts           # Built-in Ascent & Haven match series
-├── maps/
-│   ├── mapGeometry.ts          # Normalized [0..1] floor, obstacle, site, and callout geometry
-│   └── mapViewport.ts          # Pure shared css <-> normalized <-> canvas viewport transform
-├── types/
-│   └── telemetry.ts            # Core match, round, player, ability, and spike types
-└── App.tsx                     # Workspace layout, 4-tab right rail, Auto Tour orchestrator
-```
-
-## Local Development & Testing
-
+### 1. Run Locally (Zero-Config Static Mode)
 ```bash
 npm install
-npm run dev      # Start Vite dev server
-npm test         # Run Vitest unit tests
-npm run build    # Type-check (tsc -b) and build production bundle to ./dist
+npm run dev
+```
+Open `http://localhost:5173`. Even without local GRID files, Strata9 ships with license-clean built-in Ascent (8R) and Haven (6R) previews featuring full 3D aim rays, Sentinel Placeables, Operator/Odin loadouts, Ultimate Orbs, and Fake Defuse events — or drop any official `.jsonl.zst` feed + supplement directly inside **Match Library**.
+
+### 2. Connect Official Sky's The Limit GRID Data (Recommended for Judges)
+Clone the official hackathon data repo as a sibling directory (never inside `strata9-valorant`):
+```bash
+# Alongside strata9-valorant/
+git clone --filter=blob:none --sparse https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git
+cd stl-hackathon-2026-grid-starter
+git sparse-checkout set meta val/series.csv \
+  val/events_2775984_grid.jsonl.zst val-ability-supplements/2775984.jsonl.zst \
+  val/events_2819704_grid.jsonl.zst val-ability-supplements/2819704.jsonl.zst \
+  val/events_2972883_grid.jsonl.zst val-ability-supplements/2972883.jsonl.zst
+```
+Then run `npm run dev` in `strata9-valorant` (or set `STL_DATA_DIR=/path/to/stl-hackathon-2026-grid-starter`). Vite's local read-only bridge (`/api/grid/catalog`, `/api/grid/match`, `/api/grid/aggregate`) auto-discovers every `.jsonl.zst` series and 3D ability supplement on disk — including `5Hz` Cloud9 Game Changers matches and 1-click **Multi-Series Aggregation**.
+
+### 3. Tests, Production Build & License Guard
+```bash
+npm test              # 13 Vitest suites, 45+ assertions
+npm run build         # TypeScript strict check (tsc -b) + Vite bundle
+npm run verify:license # Verifies zero GRID .zst/.jsonl data files exist in git
 ```
 
-## JetBrains IDE Usage (WebStorm / IntelliJ IDEA)
+---
 
-1. Open the repository root in WebStorm or IntelliJ IDEA.
-2. Ensure Node.js and TypeScript (`node_modules/typescript`) are detected in **Settings → Languages & Frameworks → TypeScript**.
-3. Use the built-in **npm** tool window (or `package.json` gutter play icons) to run `dev`, `test`, or `build`, or attach a **Vitest** run configuration directly to `src/**/*.test.ts`.
+## Film-Room Keyboard Shortcuts (`?`)
 
-## Documentation
+| Key | Action |
+| --- | --- |
+| `Space` | Play / Pause replay |
+| `←` / `→` | Step ±1.0s (`Shift + ←/→` jumps ±5.0s) |
+| `[` / `]` | Previous / Next round |
+| `B` | Interrupt & drop Coach Bookmark with frame snapshot |
+| `F` | Cycle Fog-of-War POV (`ALL → C9 POV → OPP POV`) |
+| `G` | Toggle Live Territory Control wash |
+| `T` | Toggle Tactical Layer (Crossfires, Trade Pairs, Lurks) |
+| `R` | Toggle Distance & Rotate-Time Ruler |
+| `W` | Toggle Same-Frame Coach Whiteboard |
+| `?` | Open Keyboard Shortcuts modal (`Esc` to close) |
 
-- English:
-  - [Research & PRD](docs/en/01_RESEARCH_AND_PRD.md)
-  - [Technical Specification](docs/en/02_TECH_SPEC.md)
-  - [Changelog](docs/en/CHANGELOG.md)
-- 中文:
-  - [调研与产品需求文档 (PRD)](docs/zh/01_RESEARCH_AND_PRD.md)
-  - [技术架构文档](docs/zh/02_TECH_SPEC.md)
-  - [更新日志](docs/zh/CHANGELOG.md)
+---
+
+## Architecture Overview
+
+```text
+strata9-valorant/
+├── .idea/                         # Shared JetBrains WebStorm project & run configs
+├── public/maps/*.png              # 12 official Riot top-down minimaps (alpha walkability masks)
+├── src/
+│   ├── engine/
+│   │   ├── realGridParser.ts      # Streaming fzstd .jsonl.zst + 3D Ability Supplement parser
+│   │   ├── matchAggregator.ts     # Multi-series cross-match aggregation engine
+│   │   ├── utilityIntel.ts        # Category 1: Placeables-first utility & 3D landing clusters
+│   │   ├── operatorProfiler.ts    # Category 1: Operator/Odin 0-20s / 20-40s / 40s+ profiler
+│   │   ├── scouting.ts            # Deterministic Top-3 If/Then match-day rule engine
+│   │   ├── losEngine.ts           # 256×256 PNG alpha-mask wall/smoke LOS raycaster & contours
+│   │   ├── tacticalStructure.ts   # Crossfires, trade spacing, lurks, overload & rotate ETA
+│   │   ├── fogAndResources.ts     # Fog-of-War POV spotting, LKP ghosts & utility budget
+│   │   ├── territoryEngine.ts     # 64×64 corridor-masked live space ownership field
+│   │   ├── turningPoints.ts       # Win-probability curve & KEY SWINGS detector
+│   │   └── sampleData.ts          # License-clean built-in Ascent & Haven previews
+│   ├── components/
+│   │   ├── TacticalMapCanvas.tsx  # Dual-layer 60fps replay + pixel-exact coach whiteboard
+│   │   ├── TimelineScrubber.tsx   # Win-prob sparkline, KEY SWINGS pills & round selector
+│   │   ├── UtilityIntelPanel.tsx  # Category 1 Utility Placement workbench
+│   │   ├── OperatorProfilerPanel.tsx # Category 1 Operator/Odin workbench
+│   │   ├── ScoutingPanel.tsx      # Top-3 If/Then rules with Jump to Proof
+│   │   ├── BriefPanel.tsx         # Coach Film-Room Bookmarks + Markdown (.md) export
+│   │   ├── AnalyticsPanel.tsx     # Site splits, economy win rates & utility timing
+│   │   ├── MatchLibraryModal.tsx  # Local GRID catalog, multi-series merge & .zst upload
+│   │   └── ShortcutsModal.tsx     # Bilingual film-room hotkey reference
+│   └── maps/
+│       ├── riotMapsMeta.ts        # Official Riot 12-map coordinate multipliers
+│       └── mapViewport.ts         # Shared pixel-exact canvas/whiteboard projection math
+├── AI_SHOWCASE.md                 # Iterative workflow story & real bugs caught
+├── docs/en/                       # English PRD, Tech Spec & Changelog
+└── docs/zh/                       # Chinese PRD, Tech Spec & Changelog
+```
+
+---
+
+## GRID Data License Compliance
+
+This repository contains **zero licensed GRID match files** (`.zst`, `.jsonl`, `series.csv`, or `meta/`). `.gitignore` blocks all telemetry formats, `npm run verify:license` checks `git ls-files` before every commit, and official data is read strictly from a user-supplied sibling directory or browser-local file picker.
 
 ## License
 
-[MIT](LICENSE) © 2026 Summer Lin
+MIT — see [LICENSE](LICENSE).

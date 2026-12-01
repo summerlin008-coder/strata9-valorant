@@ -1,56 +1,69 @@
-# Strata9 — Technical Specification (v0.1)
+# Strata9 — Technical Specification (v2.x)
 
-## Architectural Choice: Zero-Backend TypeScript + Dual-Layer Canvas 2D
+## 1. Stack & Core Engineering Choices
 
-Two things make or break a tactical replay tool: **scrubbing responsiveness** and **zero-friction first load**. Routing replay ticks through a remote backend adds latency and hosting fragility with zero benefit for single-series scouting.
-
-Strata9 runs 100% client-side using **Vite + React + TypeScript + native HTML5 Canvas 2D**, deploying cleanly as a static bundle to GitHub Pages while maintaining clean JetBrains IDE compatibility. Parsing a full 12–24 round GRID series finishes in **<20ms** in-memory, keeping playback locked at **60fps**.
+- **Runtime:** React 18, strict TypeScript, Vite 5, dual-layer HTML5 Canvas 2D (60fps telemetry & spatial overlays underneath a pixel-calibrated whiteboard & ruler overlay).
+- **Compression:** `fzstd` pure TypeScript Zstandard decoder — shared identically between browser drag-and-drop uploads, Vite's local read-only bridge, and Vitest test suites. No external backend database required.
+- **Verification:** Vitest (13 suites, `45+` deterministic assertions) testing GRID streaming, Riot minimap walkability masks, wall-occluded LOS raycasting, Category 1 Utility/Operator analytics, Fog-of-War visibility, territory fields, and cross-series aggregation.
+- **JetBrains Integration:** Secret-free `.idea/` project metadata (`strata9-valorant.iml`, `modules.xml`, `vcs.xml`, plus shared run configurations for `Dev_Server`, `Vitest_Suite`, and `Verify_License`).
 
 ---
 
-## Module Architecture
+## 2. Data Pipeline & License Isolation
 
 ```text
-strata9-valorant/
-├── docs/
-│   ├── zh/                   # Chinese review docs (research, PRD, tech spec, changelogs)
-│   └── en/                   # English submission docs
-├── src/
-│   ├── types/telemetry.ts    # Normalized GRID schema (Series, Round, Frame, PlayerSample, AbilityEvent, KillEvent)
-│   ├── engine/
-│   │   ├── gridParser.ts     # Fault-tolerant GRID VALORANT JSONL / JSON parser (+ unit tests)
-│   │   ├── scouting.ts       # Deterministic If/Then rule miner, site splits, eco stats, heatmaps (+ unit tests)
-│   │   └── sampleData.ts     # High-fidelity Ascent & Haven pro series telemetry (Cloud9 vs. Rival)
-│   ├── maps/
-│   │   └── mapGeometry.ts    # Structured VALORANT vector callout geometry (Ascent & Haven walls, A/B/C sites, Mid)
-│   ├── components/
-│   │   ├── TacticalMapCanvas.tsx  # 60fps interpolated replay + aim cones + heatmaps + same-frame whiteboard layer
-│   │   ├── TimelineScrubber.tsx   # Play/pause, speed (0.5x/1x/2x), clickable event markers
-│   │   ├── ScoutingPanel.tsx      # Top 3 If/Then anti-strat cards + 1-click Jump to Proof
-│   │   ├── AnalyticsPanel.tsx     # Site hit rates, economy splits, utility timing histogram
-│   │   └── BriefModal.tsx         # Match-Day 3-Rule Brief with composite whiteboard snapshots
-│   └── App.tsx
+[Sibling checkout: stl-hackathon-2026-grid-starter] (NEVER committed)
+        │  Local read-only Vite bridge (/api/grid/catalog, /match, /aggregate)
+        ▼
+[realGridParser.ts] ── fzstd decode + partial seriesState merge + '!' rollback handling
+        │                 + 3D Ability Supplement join (with gap_exceeded fallback)
+        ▼
+[matchAggregator.ts] ── Optional multi-series same-map merge & C9 perspective alignment
+        │
+        ▼
+  Unified MatchSeries
+   ├── scouting.ts          → Top-3 deterministic If/Then rules + Jump to Proof
+   ├── utilityIntel.ts      → Placeables-first clusters + 3D aim rays + COUNTER/SELF-FIX
+   ├── operatorProfiler.ts  → Operator/Odin presence + 0-20s / 20-40s / 40s+ profiles
+   ├── turningPoints.ts     → Win-probability curve + KEY SWINGS detector
+   ├── losEngine.ts         → 256×256 PNG alpha mask, wall contours, LOS rays & ruler
+   ├── tacticalStructure.ts → Crossfires, trade spacing, lurks, local overload & rotate ETA
+   ├── fogAndResources.ts   → POV spotting, LKP ghosts, utility charges & orb tracking
+   └── territoryEngine.ts   → 64×64 corridor-masked live territory control wash
 ```
+
+### 2.1 Zero GRID Redistribution Safeguards
+- `.gitignore` blocks `*.zst`, `*.jsonl`, `*.parquet`, `*.sqlite`, `*.duckdb`, and `stl-hackathon-2026-grid-starter/`.
+- `npm run verify:license` inspects `git ls-files` and exits non-zero if any licensed data file is tracked.
+- On static hosting (GitHub Pages), Strata9 automatically falls back to `src/engine/sampleData.ts` (100% synthetic, zero-wall-clip verified against Riot's PNG masks, enriched with 3D aim rays, Sentinel Placeables, Operator/Odin rounds, Ultimate Orbs, and Fake Defuse sequences) while still allowing any user to drop local `.jsonl.zst` files directly in the browser.
 
 ---
 
-## Core Engineering Details
+## 3. Key Algorithms & Invariants
 
-### 1. Fault-Tolerant GRID JSONL Parser (`src/engine/gridParser.ts`)
-- Streams line-by-line JSONL supporting standard GRID VALORANT telemetry events (`series-started`, `round-started`, `player-position`, `player-used-ability`, `player-killed-player`, `spike-planted`, `spike-defused`, `round-ended`) as well as normalized JSON replay packs.
-- Normalizes world coordinates into `[0, 1] × [0, 1]` tactical map space per map bounds; gracefully skips malformed lines with a structured parse summary instead of crashing.
+### 3.1 Official Riot Minimap Projection & Walkability Masks
+World coordinates in Riot Unreal Units (`100 UU = 1m`) project into `[0, 1]` minimap UV space via:
+- `u = worldY * xMultiplier + xScalarToAdd`
+- `v = worldX * yMultiplier + yScalarToAdd`
 
-### 2. 60fps Interpolation & Dual-Layer Canvas (`TacticalMapCanvas.tsx`)
-- **Bottom Replay Canvas:** Uses `requestAnimationFrame` to interpolate player `(x, y)` linearly between adjacent telemetry ticks (e.g., 200ms) and shortest-arc angular interpolation for aim cones (handling `-π/+π` wraparound cleanly without spinning artifacts).
-- **Top Whiteboard Canvas:** Independent transparent Canvas stacked directly over the replay canvas. Freehand arrows, smoke rings, and threat zones use continuous stroke interpolation with zero re-mount flicker; pinning a snapshot composites both layers into one crisp PNG.
+When `public/maps/<mapId>.png` loads, `buildWalkabilityMaskFromImage` builds a `256×256` boolean walkability grid (`alpha > 20`), and `buildWallContourCanvas` extracts crisp architectural wall-edge contours rendered above the darkened minimap.
 
-### 3. Deterministic If/Then Rule Miner (`src/engine/scouting.ts`)
-Zero external LLM keys, zero hallucinated stats:
-- **Opening Control Tendencies:** Aggregates attacker footprint in the first 25s across A/Mid/B lanes and flags high-frequency defaults (≥65%) with exact proof round IDs.
-- **Early Utility Tells:** Detects recurring ability clusters inside `0:00–0:15` in the same callout zone, reporting mean cast timestamp and sample ratio (`n/N`).
-- **Economy Discipline Buckets:** Splits rounds into `Pistol`, `Eco`, `Force`, and `Full Buy` to surface eco-push and force-buy habits.
-- **Signal Ranking:** Scores findings by `confidence × sampleWeight × tacticalImpact`, surfacing the **Top 3 Rules** by default while keeping secondary patterns collapsible.
+### 3.2 Wall- & Smoke-Occluded Raycasting (`losEngine.ts`)
+`castLosCone` and `castSingleLosRay` march along the `256×256` walkability mask while testing active smoke circles (`SmokeOccluder`). This powers:
+1. Realistic aim cones clipped cleanly at walls and smokes.
+2. Coach Fog-of-War (`C9 POV` / `OPP POV`) spotting using occluded teammate sightlines, Recon scans, recent gunfire, and close sprint noise — filtering tactical halos strictly to visible units to prevent fog leaks.
+3. Wall-clipped Operator sightline beams showing exact sniper corridor reach.
 
-### 4. Testing & Iteration Verification Gate
-- **Unit Tests (Vitest):** Covers `gridParser` (valid JSONL, partial/malformed lines), `scouting` (If/Then precision, site splits, eco buckets, empty input), and shortest-arc aim interpolation.
-- **Live Browser Audit:** After every iteration, run `npm test` + `npm run build` + live desktop verification (`1280×800`) inspecting map clarity, smooth scrubbing, Jump-to-Proof accuracy, whiteboard stroke continuity, and zero console errors before tagging the release in Git.
+### 3.3 Cross-Series Aggregation (`matchAggregator.ts`)
+Given multiple `MatchSeries` on the same map, `mergeSeriesForScouting` aligns team orientation to Cloud9, sequentially renumbers rounds `1..N`, accumulates series totals, and retains 3D supplement metadata so every downstream panel (`Util`, `Op`, `Scout`, `Data`) works identically on single or multi-series datasets.
+
+### 3.4 Shared Pixel-Exact Viewport (`mapViewport.ts`)
+Both the 60fps replay canvas and the interactive whiteboard/ruler canvas share `computeMapViewport(cssW, cssH)`, guaranteeing `< 1px` alignment between pointer coordinates, drawn shapes, and exported composite PNG snapshots at any aspect ratio.
+
+---
+
+## 4. Known Boundaries & Future Scope
+
+- **1Hz vs. 5Hz Telemetry Fidelity:** VCT Americas 2025 feeds sample at `1Hz` while Game Changers (`2972883`) and Masters Toronto sample at `5Hz`. Linear + shortest-arc angular interpolation yields smooth 60fps playback across both, though sub-second jiggle peeks remain bounded by raw feed frequency on `1Hz` series.
+- **Cross-Map Player Profiles:** Multi-match aggregation currently merges same-map games so spatial coordinates align cleanly; a future release can add a map-agnostic player economy and Operator summary view.
+- **Multi-Coach Live Sync:** Bookmarks and whiteboard snapshots currently persist in session memory and export to Markdown; plugging in lightweight room sync would allow head and assistant coaches to annotate simultaneously.
