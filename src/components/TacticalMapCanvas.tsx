@@ -28,6 +28,7 @@ import {
   annotateKillChains,
   type TacticalFrameAnalysis,
 } from '../engine/tacticalStructure';
+import { buildLiveStoryLine } from '../engine/storyNarration';
 import { computeTerritoryField } from '../engine/territoryEngine';
 import type { UtilityCastPoint, UtilityCluster } from '../engine/utilityIntel';
 import { MAP_BLUEPRINTS, type Point2D } from '../maps/mapGeometry';
@@ -97,6 +98,8 @@ interface TacticalMapCanvasProps {
   } | null;
   highlightedZone?: string | null;
   focusedPlayerId?: string | null;
+  c9Name?: string;
+  oppName?: string;
   onSelectFocusPlayer?: (playerId: string | null) => void;
   onPauseForWhiteboard?: () => void;
   onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
@@ -603,6 +606,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       operatorOverlay,
       highlightedZone,
       focusedPlayerId = null,
+      c9Name = 'Cloud9',
+      oppName = 'Opponent',
       onSelectFocusPlayer,
       onPauseForWhiteboard,
       onPinSnapshot,
@@ -2013,6 +2018,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     [...round.kills]
       .reverse()
       .find((k) => currentTime >= k.t && currentTime - k.t <= 2.4) ?? null;
+  const liveStory = buildLiveStoryLine(round, livePlayersNow, currentTime, c9Name, oppName);
   const liveSmokesForTactics: SmokeOccluder[] = getActiveAbilities(round, currentTime)
     .filter((a) => a.event.type === 'smoke')
     .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
@@ -2546,8 +2552,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         )}
       </div>
 
-      {/* v2.0 + v2.2 Live Tactical Structure, Territory & Reasoning Bar */}
-      {(tacticsOn || territoryOn) && (
+      {/* v2.0 + v2.2 + v3.2 Live Reasoning Bar (Tactical mode) OR Plain-Language Story Bar (Clean mode — zero layout jump!) */}
+      {tacticsOn || territoryOn ? (
         <div className="tactical-reasoning-bar">
           {liveTerritory && (
             <span className="tact-terr-pill mono">
@@ -2570,6 +2576,15 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           )}
           <span className="tact-reasoning-text">
             {lang === 'zh' ? liveTactics.reasoningZh : liveTactics.reasoningEn}
+          </span>
+        </div>
+      ) : (
+        <div className={`tactical-reasoning-bar story-bar mood-${liveStory.mood}`}>
+          <span className={`story-mood-pill mood-${liveStory.mood} mono`}>
+            {lang === 'zh' ? liveStory.badgeZh : liveStory.badgeEn}
+          </span>
+          <span className="tact-reasoning-text">
+            {lang === 'zh' ? liveStory.textZh : liveStory.textEn}
           </span>
         </div>
       )}

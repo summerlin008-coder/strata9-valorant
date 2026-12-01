@@ -201,3 +201,9 @@
 - Switched initial default to **`Clean`** mode (Territory wash and Tactical overlays off until toggled) so first-time coaches and judges immediately read an uncluttered blueprint map with role badges and broadcast kill FX.
 - Moved `OP / OD` heavy-weapon pips cleanly to bottom-left opposite the top-right `⚡` Role micro-badge.
 - Verified **49/49 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
+
+
+## v3.2 — Plain-Language Live Play-by-Play Story Bar & 3-Step Coach Quick-Start Guide (Archived)
+- Shipped `src/engine/storyNarration.ts` and `src/engine/storyNarration.test.ts` (**14 suites / 52/52 Vitest PASS**): renders a calm, zero-layout-jump single-line play-by-play narrative in **`Clean`** mode automatically tracking Defuses, Fake Defuses, First Bloods, `1vX` Clutches, Post-Plant countdowns, Ultimate Orb captures, Utility bursts, and Operator watches (bilingual `EN / 中文`).
+- Upgraded the `?` overlay into **Quick-Start Guide & Film-Room Shortcuts** featuring a 3-step visual workflow (`01 Read Round & Roles → 02 Scout Util & Operator → 03 Sketch & Export Dossier`) above all 12 hotkeys.
+- Verified **52/52 Vitest PASS**, **0 build errors**, `verify:license` PASS.
