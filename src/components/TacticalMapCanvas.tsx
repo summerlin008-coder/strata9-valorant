@@ -61,6 +61,7 @@ export interface DrawShape {
 
 export interface TacticalMapCanvasHandle {
   setHeatmaps: (next: Record<HeatmapLayer, boolean>) => void;
+  setOverlays: (next: { territory?: boolean; tactics?: boolean }) => void;
   setWhiteboard: (on: boolean, shapes?: DrawShape[]) => void;
   setPovMode: (mode: PovMode) => void;
   cyclePovMode: () => void;
@@ -620,11 +621,32 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
 
     const [whiteboardOn, setWhiteboardOn] = useState(false);
-    const [tacticsOn, setTacticsOn] = useState(true);
-    const [territoryOn, setTerritoryOn] = useState(true);
+    // v3.1 Clean-first commercial default: start clutter-free, enable Tactical/Layers on demand
+    const [tacticsOn, setTacticsOn] = useState(false);
+    const [territoryOn, setTerritoryOn] = useState(false);
+    const [layersMenuOpen, setLayersMenuOpen] = useState(false);
+    const layersMenuRef = useRef<HTMLDivElement | null>(null);
     const [povMode, setPovMode] = useState<PovMode>('ALL');
     const [rulerOn, setRulerOn] = useState(false);
     const territoryCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+    useEffect(() => {
+      if (!layersMenuOpen) return;
+      const onDocClick = (e: MouseEvent) => {
+        if (layersMenuRef.current && !layersMenuRef.current.contains(e.target as Node)) {
+          setLayersMenuOpen(false);
+        }
+      };
+      const onEsc = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setLayersMenuOpen(false);
+      };
+      window.addEventListener('mousedown', onDocClick);
+      window.addEventListener('keydown', onEsc);
+      return () => {
+        window.removeEventListener('mousedown', onDocClick);
+        window.removeEventListener('keydown', onEsc);
+      };
+    }, [layersMenuOpen]);
     const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
     const rulerDraggingRef = useRef(false);
     const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
@@ -1855,6 +1877,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     ref,
     () => ({
       setHeatmaps: (next) => setActiveHeatmaps(next),
+      setOverlays: (next) => {
+        if (next.territory !== undefined) setTerritoryOn(next.territory);
+        if (next.tactics !== undefined) setTacticsOn(next.tactics);
+      },
       setWhiteboard: (on, nextShapes) => {
         setWhiteboardOn(on);
         if (nextShapes !== undefined) {
@@ -2021,36 +2047,33 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     RETAKE: 'phase-retake',
   };
 
+  const activeLayersCount =
+    Number(territoryOn) +
+    Number(tacticsOn) +
+    Number(activeHeatmaps.duels) +
+    Number(activeHeatmaps.default) +
+    Number(activeHeatmaps.utility);
+  const isCleanPreset = activeLayersCount === 0;
+  const isTacticalPreset = territoryOn && tacticsOn && !activeHeatmaps.duels && !activeHeatmaps.default && !activeHeatmaps.utility;
+
+  const applyCleanPreset = () => {
+    setTerritoryOn(false);
+    setTacticsOn(false);
+    setActiveHeatmaps({ duels: false, default: false, utility: false });
+  };
+
+  const applyTacticalPreset = () => {
+    setTerritoryOn(true);
+    setTacticsOn(true);
+    setActiveHeatmaps({ duels: false, default: false, utility: false });
+  };
+
   return (
     <div className="tactical-stage">
-      {/* Docked Single-Row Map Stage Bar (outside map canvas, never overlaps DEF SPAWN) */}
+      {/* v3.1 Decluttered 3-Zone Commercial Stage Bar */}
       <div className="map-stage-bar">
         <div className="toolbar-group">
-          <button
-            type="button"
-            className={`stage-btn ${activeHeatmaps.duels ? 'active-coral' : ''}`}
-            onClick={() => toggleHeatmap('duels')}
-          >
-            {labels.duels}
-          </button>
-          <button
-            type="button"
-            className={`stage-btn ${activeHeatmaps.default ? 'active-emerald' : ''}`}
-            onClick={() => toggleHeatmap('default')}
-          >
-            {labels.default}
-          </button>
-          <button
-            type="button"
-            className={`stage-btn ${activeHeatmaps.utility ? 'active-purple' : ''}`}
-            onClick={() => toggleHeatmap('utility')}
-          >
-            {labels.utility}
-          </button>
-
-          <div className="toolbar-divider" />
-
-          {/* v2.1 Coach Fog-of-War POV Switch */}
+          {/* Zone 1: Fog-of-War POV Switch */}
           <div className="pov-segmented" role="group" aria-label="Fog of War POV">
             {(['ALL', 'C9', 'OPP'] as PovMode[]).map((mode) => (
               <button
@@ -2089,32 +2112,126 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
           <div className="toolbar-divider" />
 
-          <button
-            type="button"
-            className={`stage-btn ${territoryOn ? 'active-c9' : ''}`}
-            onClick={() => setTerritoryOn((v) => !v)}
-            title={
-              lang === 'zh'
-                ? '在地图通道内实时渲染双方空间控图权与交锋前线'
-                : 'Render live corridor-masked Territory Control & Contested Frontlines'
-            }
-          >
-            {labels.territory}
-          </button>
+          {/* Zone 2: Clean / Tactical Quick Presets + Progressive Layers Dropdown */}
+          <div className="pov-segmented" role="group" aria-label="View Preset">
+            <button
+              type="button"
+              className={`pov-btn ${isCleanPreset ? 'active-all' : ''}`}
+              onClick={applyCleanPreset}
+              title={
+                lang === 'zh'
+                  ? '清爽复盘视图：纯净地图、角色徽章与击杀特效'
+                  : 'Clean Film View: uncluttered map, role badges & kill FX'
+              }
+            >
+              {lang === 'zh' ? '清爽' : 'Clean'}
+            </button>
+            <button
+              type="button"
+              className={`pov-btn ${isTacticalPreset ? 'active-c9' : ''}`}
+              onClick={applyTacticalPreset}
+              title={
+                lang === 'zh'
+                  ? '战术解构视图：一键开启通道控图权与交叉火力/补枪/单挂层'
+                  : 'Tactical View: 1-click Territory Control + Crossfires, Trade Pairs & Lurks'
+              }
+            >
+              {lang === 'zh' ? '战术解构' : 'Tactical'}
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className={`stage-btn ${tacticsOn ? 'active-emerald' : ''}`}
-            onClick={() => setTacticsOn((v) => !v)}
-            title={
-              lang === 'zh'
-                ? '显示交叉火力犄角、补枪双人距、单挂牵制与补枪链'
-                : 'Show Crossfire angles, Trade pairs, Lurker/Anchor pinning & Kill Trade chains'
-            }
-          >
-            {labels.tactics}
-          </button>
+          <div className="layers-popover-anchor" ref={layersMenuRef}>
+            <button
+              type="button"
+              className={`stage-btn layers-trigger-btn ${activeLayersCount > 0 || layersMenuOpen ? 'active-c9' : ''}`}
+              onClick={() => setLayersMenuOpen((o) => !o)}
+              aria-expanded={layersMenuOpen}
+            >
+              {lang === 'zh' ? '图层' : 'Layers'}
+              {activeLayersCount > 0 && (
+                <span className="layers-count-pill mono">{activeLayersCount}</span>
+              )}
+              <span className="layers-caret">▾</span>
+            </button>
 
+            {layersMenuOpen && (
+              <div className="layers-dropdown-menu" role="menu">
+                <div className="layers-group-label">
+                  {lang === 'zh' ? '实时战情叠加层' : 'LIVE WAR-ROOM OVERLAYS'}
+                </div>
+                <button
+                  type="button"
+                  className={`layer-menu-row ${territoryOn ? 'on' : ''}`}
+                  onClick={() => setTerritoryOn((v) => !v)}
+                >
+                  <span className="layer-check">{territoryOn ? '✓' : ''}</span>
+                  <span className="layer-name">{labels.territory}</span>
+                  <kbd className="layer-kbd mono">G</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={`layer-menu-row ${tacticsOn ? 'on' : ''}`}
+                  onClick={() => setTacticsOn((v) => !v)}
+                >
+                  <span className="layer-check">{tacticsOn ? '✓' : ''}</span>
+                  <span className="layer-name">{labels.tactics}</span>
+                  <kbd className="layer-kbd mono">T</kbd>
+                </button>
+
+                <div className="layers-menu-sep" />
+                <div className="layers-group-label">
+                  {lang === 'zh' ? '全场空间热力图' : 'MATCH HEATMAPS'}
+                </div>
+                <button
+                  type="button"
+                  className={`layer-menu-row ${activeHeatmaps.duels ? 'on' : ''}`}
+                  onClick={() => toggleHeatmap('duels')}
+                >
+                  <span className="layer-check">{activeHeatmaps.duels ? '✓' : ''}</span>
+                  <span className="layer-name">{labels.duels}</span>
+                  <span className="layer-dot dot-coral" />
+                </button>
+                <button
+                  type="button"
+                  className={`layer-menu-row ${activeHeatmaps.default ? 'on' : ''}`}
+                  onClick={() => toggleHeatmap('default')}
+                >
+                  <span className="layer-check">{activeHeatmaps.default ? '✓' : ''}</span>
+                  <span className="layer-name">{labels.default}</span>
+                  <span className="layer-dot dot-emerald" />
+                </button>
+                <button
+                  type="button"
+                  className={`layer-menu-row ${activeHeatmaps.utility ? 'on' : ''}`}
+                  onClick={() => toggleHeatmap('utility')}
+                >
+                  <span className="layer-check">{activeHeatmaps.utility ? '✓' : ''}</span>
+                  <span className="layer-name">{labels.utility}</span>
+                  <span className="layer-dot dot-purple" />
+                </button>
+
+                {activeLayersCount > 0 && (
+                  <>
+                    <div className="layers-menu-sep" />
+                    <button
+                      type="button"
+                      className="layer-reset-btn"
+                      onClick={() => {
+                        applyCleanPreset();
+                        setLayersMenuOpen(false);
+                      }}
+                    >
+                      {lang === 'zh' ? '恢复清爽默认视图' : 'Reset to Clean View'}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="toolbar-divider" />
+
+          {/* Zone 3: Focused Coach Film-Room Tools */}
           <button
             type="button"
             className={`stage-btn ${rulerOn ? 'active-c9' : ''}`}

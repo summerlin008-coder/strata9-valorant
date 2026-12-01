@@ -194,3 +194,10 @@
 - **Broadcast Gunfight Tracer & Kill Banner**: Fresh eliminations (`0–1.4s`) now fire glowing white-cored muzzle tracer bolts and expanding shockwave rings (double gold burst on First Blood / Headshot / Operator kills), paired with a crisp top-center **`FIRST BLOOD · Killer [Weapon · HS] ✕ Victim`** broadcast banner.
 - **Full-Match Scope Pill & `★ Top Drama` Jump**: Added explicit **`FULL MATCH · 22R`** / **`MULTI-MATCH · 43R`** indicators and a 1-click **`★ Top Drama R#`** button jumping directly to the highest-action full-buy/clutch round.
 - Verified **49/49 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1440×900` live visual audit (**0 console errors**).
+
+
+## v3.1 — Commercial Declutter: Clean-First Default, `Clean / Tactical` Presets & Progressive `Layers ▾` Menu (Audited & Archived)
+- Replaced the 11-button stage toolbar with a calm **3-zone commercial layout**: Fog-of-War POV (`ALL | C9 POV | OPP POV`) · Quick View Presets (`Clean | Tactical`) + progressive **`Layers ▾`** dropdown popover (with active-layer counter & 1-click Reset) · Coach Tools (`Ruler | Whiteboard | + Mark (B)`).
+- Switched initial default to **`Clean`** mode (Territory wash and Tactical overlays off until toggled) so first-time coaches and judges immediately read an uncluttered blueprint map with role badges and broadcast kill FX.
+- Moved `OP / OD` heavy-weapon pips cleanly to bottom-left opposite the top-right `⚡` Role micro-badge.
+- Verified **49/49 Vitest PASS**, **0 build errors**, `verify:license` PASS, and clean `1280×800` live audit (**0 console errors**).
