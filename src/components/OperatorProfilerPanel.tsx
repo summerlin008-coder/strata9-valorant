@@ -6,6 +6,7 @@ import type {
   OperatorProfileReport,
 } from '../engine/operatorProfiler';
 import type { SideFilter, TimeWindowFilter } from '../engine/utilityIntel';
+import { RadialRing } from './RadialRing';
 
 interface OperatorProfilerPanelProps {
   report: OperatorProfileReport;
@@ -99,21 +100,35 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
         </div>
       </div>
 
-      {/* Economy & Possession KPI Strip */}
+      {/* Economy & Possession KPI Strip (Okta/Better Stack Radial Gauges) */}
       <div className="op-kpi-grid">
-        <div className="op-kpi-box">
-          <div className="op-kpi-label">OPERATOR</div>
-          <div className="op-kpi-val mono">
-            {report.opRounds}/{report.eligibleRounds}R{' '}
-            <span className="op-kpi-pct">({report.opRatePct}%)</span>
+        <div className="op-kpi-box op-kpi-with-ring">
+          <div>
+            <div className="op-kpi-label">OPERATOR</div>
+            <div className="op-kpi-val mono">
+              {report.opRounds}/{report.eligibleRounds}R
+            </div>
           </div>
+          <RadialRing
+            pct={report.opRatePct}
+            size={38}
+            strokeWidth={3.2}
+            color="#F59E0B"
+          />
         </div>
-        <div className="op-kpi-box">
-          <div className="op-kpi-label">ODIN</div>
-          <div className="op-kpi-val mono">
-            {report.odinRounds}/{report.eligibleRounds}R{' '}
-            <span className="op-kpi-pct">({report.odinRatePct}%)</span>
+        <div className="op-kpi-box op-kpi-with-ring">
+          <div>
+            <div className="op-kpi-label">ODIN</div>
+            <div className="op-kpi-val mono">
+              {report.odinRounds}/{report.eligibleRounds}R
+            </div>
           </div>
+          <RadialRing
+            pct={report.odinRatePct}
+            size={38}
+            strokeWidth={3.2}
+            color="#A855F7"
+          />
         </div>
       </div>
 

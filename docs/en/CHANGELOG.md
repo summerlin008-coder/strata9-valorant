@@ -226,3 +226,12 @@
 - Synchronized `README.md` and `AI_SHOWCASE.md` across all 25 tagged releases (`v0.1` → `v3.5`), documenting the Clean-first UX, Role Badges, Player Spotlight, VCT Kill FX, Live Story Narration, Smart Round Filters, and Broadcast Director Tour.
 - Passed final `1440×900` E2E live browser audit verifying Clean default + Live Story bar, Smart Round filters (`OP / ALL`), 3-Step Quick-Start Guide (`?`), and Choreographed 6-beat Director Tour + `Next ⏭` pacing (**0 console errors, 0 layout overflow**).
 - Verified **15 suites / 54/54 Vitest PASS**, **0 TypeScript/Vite build errors**, and **0 licensed GRID files across the entire git history**; tagged **`v3.5`** and deployed to GitHub & GitHub Pages.
+
+
+## v4.0 — Mobbin-Craft Visual & Progress Indicator System Redesign (Final Polish)
+- Elevated Strata9's visual hierarchy and progress telemetry inspired by top dark-mode SaaS patterns cataloged on Mobbin (Better Stack, OpenSea, FLORA, Okta, and Krea AI):
+  - **Segmented Tactical Phase Timeline & Scrub Preview**: Upgraded the round scrubber into a color-coded tactical phase track (Default / Control / Execute / Post-Plant / Retake) with 20s tick anchors, luminous cyan fill, floating glassy hover scrub preview (`0:42.4 · A-Site Post-Plant`), and a 14px circular match-progress ring inside `FULL MATCH · 22R`.
+  - **SVG Radial Progress Ring System (`src/components/RadialRing.tsx`)**: Replaced flat percentage strings with crisp animated radial gauges across `Scout` rule confidence (`30px`), `Util` `100% 3D AIM` coverage (`14px`) + cluster hit rates (`28px`), and `Op` `OPERATOR` / `ODIN` KPI cards (`38px`).
+  - **OpenSea-Style Clickable Micro-Pill Tour Stepper**: Upgraded `▶ Auto Tour` with an interactive 6-dot pill stepper (emerald done dots, elongated glowing cyan active pill, muted upcoming dots) positioned cleanly above the live narration bar.
+  - **Better Stack Dark-Mode Elevation & 4px Micro Bars**: Deepened root obsidian surface (`#070B13`), added subtle `1px` top specular hairline highlights on cards/panels, refined Krea-style `4px` gradient progress tracks, and smoothed hover/arc micro-transitions.
+- Passed `1440×900` live visual QA across every tab (`0` console errors, `0` layout overflow), **15 suites / 54/54 Vitest PASS**, **0 build errors**, `verify:license` PASS; tagged **`v4.0`**, deployed to GitHub Pages, and re-rendered the synced `Strata9_VCT_Demo_2026.mp4` showcase video.

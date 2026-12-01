@@ -11,6 +11,7 @@ import {
   type WinProbPoint,
 } from '../engine/turningPoints';
 import type { RoundData } from '../types/telemetry';
+import { RadialRing } from './RadialRing';
 
 interface TimelineScrubberProps {
   rounds: RoundData[];
@@ -64,6 +65,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const duration = round ? Math.max(1, round.durationSec) : 1;
   const pct = Math.max(0, Math.min(100, (currentTime / duration) * 100));
   const [roundFilter, setRoundFilter] = useState<RoundFilterKind>('all');
+  const [hoverScrub, setHoverScrub] = useState<{ pct: number; sec: number; phaseLabel: string } | null>(null);
   const activePillRef = useRef<HTMLButtonElement | null>(null);
 
   const roundTagsByIndex = useMemo(() => rounds.map((r) => classifyRoundTags(r)), [rounds]);
@@ -112,6 +114,29 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     onSeek(ratio * duration);
   };
+
+  const handleTrackMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const sec = ratio * duration;
+    const ph =
+      round?.phases?.find((p) => sec >= p.startSec && sec <= p.endSec) ??
+      round?.phases?.[round.phases.length - 1];
+    const phaseLabel = ph ? (lang === 'zh' ? ph.labelZh : ph.labelEn) : '';
+    setHoverScrub({ pct: ratio * 100, sec, phaseLabel });
+  };
+
+  // FLORA-style 20s tick marks along the round timeline
+  const tickMarksPct = useMemo(() => {
+    const marks: number[] = [];
+    for (let s = 20; s < duration - 4; s += 20) {
+      marks.push((s / duration) * 100);
+    }
+    return marks;
+  }, [duration]);
+
+  const matchProgressPct =
+    rounds.length > 0 ? Math.round(((selectedRoundIndex + 1) / rounds.length) * 100) : 0;
 
   return (
     <div className="scrubber-panel">
@@ -242,13 +267,48 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         <div
           className="timeline-track"
           onClick={handleTrackClick}
+          onMouseMove={handleTrackMouseMove}
+          onMouseLeave={() => setHoverScrub(null)}
           role="slider"
           aria-label="Round timeline"
           aria-valuemin={0}
           aria-valuemax={duration}
           aria-valuenow={currentTime}
         >
+          {/* v4.0 Segmented Tactical Phase Bands (FLORA + Linear style) */}
+          {round?.phases?.map((ph, idx) => {
+            const leftPct = Math.max(0, Math.min(100, (ph.startSec / duration) * 100));
+            const widthPct = Math.max(
+              0,
+              Math.min(100 - leftPct, ((Math.min(duration, ph.endSec) - ph.startSec) / duration) * 100)
+            );
+            return (
+              <span
+                key={`ph-${idx}`}
+                className={`timeline-phase-seg phase-seg-${ph.code.toLowerCase()}`}
+                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+              />
+            );
+          })}
+
+          {/* Subtle 20s tick anchors */}
+          {tickMarksPct.map((tp, i) => (
+            <span key={`tk-${i}`} className="timeline-tick-mark" style={{ left: `${tp}%` }} />
+          ))}
+
           <div className="timeline-fill" style={{ width: `${pct}%` }} />
+
+          {hoverScrub && (
+            <div
+              className="timeline-hover-tip mono"
+              style={{ left: `${Math.max(8, Math.min(92, hoverScrub.pct))}%` }}
+            >
+              <span>{formatClock(hoverScrub.sec)}</span>
+              {hoverScrub.phaseLabel && (
+                <span className="tht-phase">· {hoverScrub.phaseLabel}</span>
+              )}
+            </div>
+          )}
 
           {round?.abilities.slice(0, 4).map((ab) => (
             <button
@@ -314,7 +374,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
         {matchScopeLabel && (
           <span className="match-scope-pill mono" title={matchScopeLabel}>
-            {matchScopeLabel}
+            <RadialRing
+              pct={matchProgressPct}
+              size={14}
+              strokeWidth={2.2}
+              color="#34D399"
+              hideLabel
+            />
+            <span>{matchScopeLabel}</span>
           </span>
         )}
 

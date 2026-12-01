@@ -847,7 +847,7 @@ export function App() {
           <div>
             <div className="brand-title-row">
               <span className="brand-name">STRATA9</span>
-              <span className="version-pill">v3.5</span>
+              <span className="version-pill">v4.0</span>
               {activeSeries.dataSource === 'grid-real' && (
                 <span className="real-grid-pill">
                   {lang === 'zh' ? '真实 GRID' : 'REAL GRID'} · {activeSeries.sampleRateHz ?? 1}Hz
@@ -1393,7 +1393,20 @@ export function App() {
 
       {tourStep !== null && TOUR_CAPTIONS[tourStep] && (
         <div className="tour-narrator-pill" role="status" aria-live="polite">
-          <span className="tour-pulse-dot" />
+          <div className="tour-micro-dots" role="tablist" aria-label="Tour progress">
+            {[1, 2, 3, 4, 5, 6].map((step) => (
+              <button
+                key={step}
+                type="button"
+                className={`tour-dot-pill ${
+                  step === tourStep ? 'active' : step < tourStep ? 'done' : 'upcoming'
+                }`}
+                onClick={() => scheduleTourFrom(step)}
+                title={TOUR_CAPTIONS[step][lang]}
+                aria-label={`Step ${step}`}
+              />
+            ))}
+          </div>
           <span className="tour-narrator-text">{TOUR_CAPTIONS[tourStep][lang]}</span>
           <button
             type="button"

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { ScoutingRule } from '../engine/scouting';
+import { RadialRing } from './RadialRing';
 
 interface ScoutingPanelProps {
   rules: ScoutingRule[];
@@ -44,9 +45,23 @@ export const ScoutingPanel: React.FC<ScoutingPanelProps> = ({
             {isPrimary && <span className="rank-badge">#{idx + 1}</span>}
             <span className={`cat-badge cat-${rule.category}`}>{catLabel}</span>
           </div>
-          <span className="conf-badge mono">
-            {rule.hits}/{rule.total} · {rule.confidencePct}%
-          </span>
+          <div className="scout-conf-group">
+            <span className="conf-ratio mono">
+              {rule.hits}/{rule.total}
+            </span>
+            <RadialRing
+              pct={rule.confidencePct}
+              size={30}
+              strokeWidth={2.8}
+              color={
+                rule.confidencePct >= 75
+                  ? '#10B981'
+                  : rule.confidencePct >= 55
+                    ? '#00AEEF'
+                    : '#F59E0B'
+              }
+            />
+          </div>
         </div>
 
         <div className="scout-rule-title">{title}</div>

@@ -7,6 +7,7 @@ import type {
   UtilityIntelReport,
 } from '../engine/utilityIntel';
 import type { AbilityCategory } from '../types/telemetry';
+import { RadialRing } from './RadialRing';
 
 interface UtilityIntelPanelProps {
   report: UtilityIntelReport;
@@ -156,8 +157,15 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
           {lang === 'zh' ? '次施法' : 'casts'}
         </span>
         {report.supplementCoveragePct > 0 && (
-          <span className="sup-cov-tag">
-            {report.supplementCoveragePct}% 3D AIM
+          <span className="sup-cov-tag sup-cov-ring">
+            <RadialRing
+              pct={report.supplementCoveragePct}
+              size={14}
+              strokeWidth={2.2}
+              color="#10B981"
+              hideLabel
+            />
+            <span>{report.supplementCoveragePct}% 3D AIM</span>
           </span>
         )}
       </div>
@@ -191,9 +199,17 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
                   <span className={`intel-cat-pill cat-${cl.category}`}>
                     {cl.category.toUpperCase()}
                   </span>
-                  <span className="intel-ratio mono">
-                    {cl.roundsHit}/{cl.eligibleRounds}R · {cl.roundRatePct}%
-                  </span>
+                  <div className="scout-conf-group">
+                    <span className="intel-ratio mono">
+                      {cl.roundsHit}/{cl.eligibleRounds}R
+                    </span>
+                    <RadialRing
+                      pct={cl.roundRatePct}
+                      size={28}
+                      strokeWidth={2.6}
+                      color={isSelfScout ? '#00AEEF' : '#F59E0B'}
+                    />
+                  </div>
                 </div>
 
                 <div className="intel-card-title">
