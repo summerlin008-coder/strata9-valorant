@@ -33,6 +33,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Verify data truthfulness & GRID license compliance
+        run: npm run verify:truth
+
       - name: Build production bundle
         run: npm run build
 

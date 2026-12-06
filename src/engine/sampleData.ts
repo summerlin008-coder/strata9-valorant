@@ -74,25 +74,35 @@ function sampleWaypoints(waypoints: Waypoint[], t: number): { x: number; y: numb
 function classifyDemoAbility(
   type: AbilityEvent['type'],
   agent: string
-): { abilityId: string; abilityName: string; category: AbilityCategory } {
+): { abilityId: string; abilityName: string; category: AbilityCategory; revealsLocation: boolean } {
   if (type === 'smoke') {
-    if (agent === 'Viper') return { abilityId: 'poison-cloud', abilityName: 'Poison Cloud', category: 'smoke' };
-    return { abilityId: 'dark-cover', abilityName: 'Dark Cover', category: 'smoke' };
+    if (agent === 'Viper') {
+      return { abilityId: 'poison-cloud', abilityName: 'Poison Cloud', category: 'smoke', revealsLocation: false };
+    }
+    return { abilityId: 'dark-cover', abilityName: 'Dark Cover', category: 'smoke', revealsLocation: false };
   }
   if (type === 'recon') {
-    if (agent === 'Breach') return { abilityId: 'fault-line', abilityName: 'Fault Line', category: 'recon' };
-    if (agent === 'KAY/O') return { abilityId: 'zero-point', abilityName: 'ZERO/point', category: 'recon' };
-    return { abilityId: 'recon-bolt', abilityName: 'Recon Bolt', category: 'recon' };
+    if (agent === 'Breach') {
+      return { abilityId: 'fault-line', abilityName: 'Fault Line', category: 'stall', revealsLocation: false };
+    }
+    if (agent === 'KAY/O') {
+      return { abilityId: 'zero-point', abilityName: 'ZERO/point', category: 'recon', revealsLocation: true };
+    }
+    return { abilityId: 'recon-bolt', abilityName: 'Recon Bolt', category: 'recon', revealsLocation: true };
   }
   if (type === 'flash') {
-    if (agent === 'Breach') return { abilityId: 'flashpoint', abilityName: 'Flashpoint', category: 'flash' };
-    return { abilityId: 'flash-drive', abilityName: 'FLASH/drive', category: 'flash' };
+    if (agent === 'Breach') {
+      return { abilityId: 'flashpoint', abilityName: 'Flashpoint', category: 'flash', revealsLocation: false };
+    }
+    return { abilityId: 'flash-drive', abilityName: 'FLASH/drive', category: 'flash', revealsLocation: false };
   }
   if (type === 'molly') {
-    if (agent === 'Killjoy') return { abilityId: 'nanoswarm', abilityName: 'Nanoswarm', category: 'placeable' };
-    return { abilityId: 'frag-ment', abilityName: 'FRAG/ment', category: 'stall' };
+    if (agent === 'Killjoy') {
+      return { abilityId: 'nanoswarm', abilityName: 'Nanoswarm', category: 'placeable', revealsLocation: false };
+    }
+    return { abilityId: 'frag-ment', abilityName: 'FRAG/ment', category: 'stall', revealsLocation: false };
   }
-  return { abilityId: 'barrier-orb', abilityName: 'Barrier Orb', category: 'placeable' };
+  return { abilityId: 'barrier-orb', abilityName: 'Barrier Orb', category: 'placeable', revealsLocation: false };
 }
 
 function estimateWeaponCost(weapon: string): number {
@@ -169,12 +179,14 @@ function buildRound(params: {
       abilityId: ab.abilityId ?? meta.abilityId,
       abilityName: ab.abilityName ?? meta.abilityName,
       category: ab.category ?? meta.category,
+      revealsLocation: ab.revealsLocation ?? meta.revealsLocation,
       castX: castPos.x,
       castY: castPos.y,
       viewX: dx / len,
       viewY: dy / len,
       viewZ: 0.14,
       inferredLanding: true,
+      has3DView: true,
       supplementQuality: 'ok',
     };
   });
@@ -204,12 +216,14 @@ function buildRound(params: {
       abilityId: isCypher ? 'trapwire' : 'turret',
       abilityName: isCypher ? 'Trapwire' : 'Turret',
       category: 'placeable',
+      revealsLocation: false,
       castX: castPos.x,
       castY: castPos.y,
       viewX: Math.cos(anchorPos.aimRad),
       viewY: Math.sin(anchorPos.aimRad),
       viewZ: -0.08,
       inferredLanding: true,
+      has3DView: true,
       preRoundSetup: true,
       supplementQuality: 'ok',
     });
@@ -324,6 +338,7 @@ function buildRound(params: {
     spikeEvents: [...params.spikeEvents].sort((a, b) => a.t - b.t),
     orbCaptures,
     defuseAttempts,
+    dataSource: 'demo-preview',
   };
 }
 
@@ -335,6 +350,8 @@ export const ASCENT_SERIES: MatchSeries = {
   oppTeamName: 'Vortex Esports',
   tournament: 'VCT Americas — Week 3',
   date: '2026-03-14',
+  dataSource: 'demo-preview',
+  isCompleteCoverage: true,
   sampleRateHz: 2,
   hasAbilitySupplement: true,
   rounds: [
@@ -357,6 +374,8 @@ export const HAVEN_SERIES: MatchSeries = {
   oppTeamName: 'Sentinel Protocol',
   tournament: 'VCT Americas — Upper Semis',
   date: '2026-03-18',
+  dataSource: 'demo-preview',
+  isCompleteCoverage: true,
   sampleRateHz: 2,
   hasAbilitySupplement: true,
   rounds: [

@@ -1,7 +1,7 @@
 {
   "name": "strata9-valorant",
   "private": true,
-  "version": "4.0.0",
+  "version": "5.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browser": "node scripts/browser_regression.mjs",
+    "verify:truth": "node scripts/verify_truth.mjs",
     "verify:license": "sh -c 'if git ls-files | grep -Ei \"\\.(zst|jsonl|parquet|sqlite|duckdb)$|stl-hackathon-2026-grid-starter\"; then echo \"ERROR: Licensed GRID data detected in git!\"; exit 1; else echo \"OK: Zero GRID data files tracked in git.\"; fi'"
   },
   "dependencies": {
@@ -20,6 +22,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.65.2",
     "typescript": "~5.6.2",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"

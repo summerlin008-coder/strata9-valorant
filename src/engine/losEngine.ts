@@ -109,6 +109,182 @@ export function isWalkableNorm(mask: WalkabilityMask, u: number, v: number): boo
  * Casts a single 2D Line-of-Sight ray from (originU, originV) along angle `rad`,
  * stopping cleanly at the first solid wall pixel or active smoke perimeter.
  */
+export type LosStopReason = 'wall' | 'smoke' | 'range' | 'edge';
+
+export interface LosRayResult extends Point2D {
+  stopReason: LosStopReason;
+}
+
+function earliestSmokeHitT(
+  originU: number,
+  originV: number,
+  cos: number,
+  sin: number,
+  maxRangeNorm: number,
+  smokes: SmokeOccluder[]
+): number {
+  let bestT = Infinity;
+  for (let s = 0; s < smokes.length; s++) {
+    const sm = smokes[s];
+    const rEff = sm.radius * 0.92;
+    if (rEff <= 0) continue;
+    const dx = originU - sm.x;
+    const dy = originV - sm.y;
+    const c = dx * dx + dy * dy - rEff * rEff;
+    if (c <= 0) {
+      bestT = Math.min(bestT, Math.min(0.002, maxRangeNorm));
+      continue;
+    }
+    const b = dx * cos + dy * sin;
+    const disc = b * b - c;
+    if (disc < 0) continue;
+    const tHit = -b - Math.sqrt(disc);
+    if (tHit > 0 && tHit <= maxRangeNorm && tHit < bestT) {
+      bestT = tHit;
+    }
+  }
+  return bestT;
+}
+
+function earliestEdgeExitT(
+  originU: number,
+  originV: number,
+  cos: number,
+  sin: number
+): number {
+  let edgeT = Infinity;
+  if (cos > 1e-12) edgeT = Math.min(edgeT, (1 - originU) / cos);
+  else if (cos < -1e-12) edgeT = Math.min(edgeT, (0 - originU) / cos);
+  if (sin > 1e-12) edgeT = Math.min(edgeT, (1 - originV) / sin);
+  else if (sin < -1e-12) edgeT = Math.min(edgeT, (0 - originV) / sin);
+  return Math.max(0, edgeT);
+}
+
+export function castSingleLosRayDetailed(
+  mask: WalkabilityMask | null,
+  originU: number,
+  originV: number,
+  rad: number,
+  maxRangeNorm: number,
+  smokes: SmokeOccluder[] = []
+): LosRayResult {
+  if (originU <= 0 || originU >= 1 || originV <= 0 || originV >= 1) {
+    return {
+      x: Math.max(0, Math.min(1, originU)),
+      y: Math.max(0, Math.min(1, originV)),
+      stopReason: 'edge',
+    };
+  }
+  if (maxRangeNorm <= 0) {
+    return { x: originU, y: originV, stopReason: 'range' };
+  }
+
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const edgeT = earliestEdgeExitT(originU, originV, cos, sin);
+  const smokeT = earliestSmokeHitT(originU, originV, cos, sin, Math.min(maxRangeNorm, edgeT), smokes);
+
+  if (!mask) {
+    if (smokeT <= maxRangeNorm && smokeT <= edgeT) {
+      return { x: originU + cos * smokeT, y: originV + sin * smokeT, stopReason: 'smoke' };
+    }
+    if (edgeT <= maxRangeNorm) {
+      return { x: originU + cos * edgeT, y: originV + sin * edgeT, stopReason: 'edge' };
+    }
+    return { x: originU + cos * maxRangeNorm, y: originV + sin * maxRangeNorm, stopReason: 'range' };
+  }
+
+  const W = mask.width;
+  const H = mask.height;
+  const maxCheckT = Math.min(maxRangeNorm, edgeT);
+
+  // Amanatides-Woo 2D grid cell DDA so diagonal rays never tunnel past 1-cell corners
+  const gx = originU * W;
+  const gy = originV * H;
+  let ix = Math.min(W - 1, Math.max(0, Math.floor(gx)));
+  let iy = Math.min(H - 1, Math.max(0, Math.floor(gy)));
+
+  const vx = cos * W;
+  const vy = sin * H;
+  const stepX = vx > 1e-12 ? 1 : vx < -1e-12 ? -1 : 0;
+  const stepY = vy > 1e-12 ? 1 : vy < -1e-12 ? -1 : 0;
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / vx) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(1 / vy) : Infinity;
+
+  let tMaxX =
+    stepX > 0 ? (ix + 1 - gx) / vx : stepX < 0 ? (gx - ix) / -vx : Infinity;
+  let tMaxY =
+    stepY > 0 ? (iy + 1 - gy) / vy : stepY < 0 ? (gy - iy) / -vy : Infinity;
+
+  let hasEnteredFloor = mask.data[iy * W + ix] === 1;
+  let cellSteps = 0;
+
+  while (true) {
+    const nextT = Math.min(tMaxX, tMaxY);
+    if (smokeT <= nextT && smokeT <= maxCheckT) {
+      return { x: originU + cos * smokeT, y: originV + sin * smokeT, stopReason: 'smoke' };
+    }
+    if (nextT > maxCheckT) break;
+
+    const tie = Math.abs(tMaxX - tMaxY) <= 1e-9;
+    const prevX = ix;
+    const prevY = iy;
+    const curT = nextT;
+
+    if (tie) {
+      ix += stepX;
+      iy += stepY;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+    } else if (tMaxX < tMaxY) {
+      ix += stepX;
+      tMaxX += tDeltaX;
+    } else {
+      iy += stepY;
+      tMaxY += tDeltaY;
+    }
+    cellSteps++;
+
+    if (ix < 0 || ix >= W || iy < 0 || iy >= H) {
+      const safeEdge = Math.max(0, curT - 1e-5);
+      return { x: originU + cos * safeEdge, y: originV + sin * safeEdge, stopReason: 'edge' };
+    }
+
+    // Check grazed orthogonal neighbors when crossing a grid vertex diagonally
+    const sideBlocked =
+      tie &&
+      prevX >= 0 &&
+      prevX < W &&
+      prevY >= 0 &&
+      prevY < H &&
+      (ix < W && ix >= 0 ? mask.data[prevY * W + ix] === 0 : false) &&
+      (iy < H && iy >= 0 ? mask.data[iy * W + prevX] === 0 : false);
+
+    const cellWalkable = !sideBlocked && mask.data[iy * W + ix] === 1;
+    if (cellWalkable) {
+      hasEnteredFloor = true;
+    } else {
+      if (hasEnteredFloor || cellSteps > 3) {
+        const safeWallT = Math.max(0, curT - 1e-4);
+        return { x: originU + cos * safeWallT, y: originV + sin * safeWallT, stopReason: 'wall' };
+      }
+    }
+  }
+
+  if (smokeT <= maxCheckT) {
+    return { x: originU + cos * smokeT, y: originV + sin * smokeT, stopReason: 'smoke' };
+  }
+  if (edgeT <= maxRangeNorm) {
+    const safeEdge = Math.max(0, edgeT - 1e-5);
+    return { x: originU + cos * safeEdge, y: originV + sin * safeEdge, stopReason: 'edge' };
+  }
+  return {
+    x: originU + cos * maxRangeNorm,
+    y: originV + sin * maxRangeNorm,
+    stopReason: 'range',
+  };
+}
+
 export function castSingleLosRay(
   mask: WalkabilityMask | null,
   originU: number,
@@ -117,54 +293,8 @@ export function castSingleLosRay(
   maxRangeNorm: number,
   smokes: SmokeOccluder[] = []
 ): Point2D {
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const step = mask ? 0.85 / mask.width : 0.006;
-  const steps = Math.max(4, Math.ceil(maxRangeNorm / step));
-
-  // If player's exact center pixel happens to sit 1px on a wall edge, allow a tiny 3-step grace
-  // before wall occlusion kicks in so the cone never collapses to 0px.
-  const startedWalkable = mask ? isWalkableNorm(mask, originU, originV) : true;
-  let hasEnteredFloor = startedWalkable;
-
-  let lastU = originU;
-  let lastV = originV;
-
-  for (let i = 1; i <= steps; i++) {
-    const dist = Math.min(maxRangeNorm, i * step);
-    const u = originU + cos * dist;
-    const v = originV + sin * dist;
-
-    if (u <= 0 || u >= 1 || v <= 0 || v >= 1) {
-      return { x: lastU, y: lastV };
-    }
-
-    // Smoke occlusion
-    for (let s = 0; s < smokes.length; s++) {
-      const sm = smokes[s];
-      const dx = u - sm.x;
-      const dy = v - sm.y;
-      const rEff = sm.radius * 0.92;
-      if (dx * dx + dy * dy <= rEff * rEff) {
-        return { x: u, y: v };
-      }
-    }
-
-    // Wall occlusion via PNG alpha mask
-    if (mask) {
-      const walkable = isWalkableNorm(mask, u, v);
-      if (walkable) {
-        hasEnteredFloor = true;
-      } else if (hasEnteredFloor && i >= 2) {
-        return { x: lastU, y: lastV };
-      }
-    }
-
-    lastU = u;
-    lastV = v;
-  }
-
-  return { x: lastU, y: lastV };
+  const hit = castSingleLosRayDetailed(mask, originU, originV, rad, maxRangeNorm, smokes);
+  return { x: hit.x, y: hit.y };
 }
 
 /**
@@ -221,4 +351,33 @@ export function metersToNormalizedSpan(mapId: MapId, meters: number): number {
   const span = mapSpanMeters(mapId);
   if (span <= 0) return 0.1;
   return meters / span;
+}
+
+/**
+ * Projects a direct-line-of-sight ability (e.g. Trapwire, Shear, Turret, Spycam, Recon Bolt, Flash)
+ * from (originU, originV) along `aimRad` up to `maxNormDist`, clipping cleanly at solid walls
+ * when a WalkabilityMask is supplied.
+ */
+export function projectDirectAbilityLanding(
+  mask: WalkabilityMask | null,
+  originU: number,
+  originV: number,
+  aimRad: number,
+  maxNormDist: number
+): { x: number; y: number; clippedByWall: boolean; stopReason: LosStopReason } {
+  if (maxNormDist <= 0) {
+    return {
+      x: Math.max(0, Math.min(1, originU)),
+      y: Math.max(0, Math.min(1, originV)),
+      clippedByWall: false,
+      stopReason: 'range',
+    };
+  }
+  const hit = castSingleLosRayDetailed(mask, originU, originV, aimRad, maxNormDist, []);
+  return {
+    x: hit.x,
+    y: hit.y,
+    clippedByWall: hit.stopReason === 'wall',
+    stopReason: hit.stopReason,
+  };
 }

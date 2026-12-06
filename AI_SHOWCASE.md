@@ -2,7 +2,7 @@
 
 > **Submission Track:** Cloud9 × JetBrains: Sky's The Limit Hackathon 2026 — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) + Bonus Prize (`Best AI-Powered Workflow Story`).
 
-Most hackathon projects write code first and patch bugs on the last night. Strata9 took the opposite route: **25 tagged versions (`v0.1` → `v3.5`)**, where every single iteration ran through a tight four-step loop — design hypothesis → TypeScript implementation → Vitest mathematical verification (**15 suites / 54 assertions**) → live `1280×800` & `1440×900` browser visual audit — before moving to the next commit.
+Most hackathon projects write code first and patch bugs on the last night. Strata9 took the opposite route: **`v0.1` → `v5.0.0`**, where every single iteration ran through a tight four-step loop — design hypothesis → TypeScript implementation → Vitest mathematical verification (**17 suites / 72 assertions**) → live Chromium visual & DOM regression across **`1280×720`** and **`390×844`** (`npm run test:browser`) + cross-model adversarial review (`docs/CROSS_MODEL_REVIEW.md`, **`97/100 PASS`**) — before tagging any release.
 
 This document records how AI-assisted engineering and JetBrains WebStorm project tooling were used together, what broke along the way, and which real bugs the workflow caught before they ever reached a judge's screen.
 
@@ -66,3 +66,12 @@ Strata9 is structured as a strict TypeScript + Vite + Vitest workspace with shar
 
 - **High leverage:** Rapidly scaffolding pure, deterministic TypeScript engines (`losEngine.ts`, `utilityIntel.ts`, `operatorProfiler.ts`, `tacticalStructure.ts`, `fogAndResources.ts`, `territoryEngine.ts`, `matchAggregator.ts`), decoding Zstandard-compressed GRID JSONL streams with `fzstd`, and turning visual audit findings into targeted single-commit patches.
 - **Required tight steering:** Editorial restraint and coaching realism. Without strict guardrails, automated systems over-clutter canvases with noisy labels, hide real tactical nuance (like crossfire geometry, lurk pinning, and rotate timing) under generic charts, or slip into verbose marketing prose. Keeping every feature tied to one question — *"Would a VCT assistant coach actually click this between scrim blocks?"* — is what shaped Strata9 into a focused film room rather than a wall of dashboards.
+
+---
+
+## 5. `v5.0.0` Cross-Model Adversarial Hardening & Twin-History Proofs
+
+Prior to `v5.0.0`, Strata9 underwent 12 structured adversarial audit rounds documented in [docs/CROSS_MODEL_REVIEW.md](docs/CROSS_MODEL_REVIEW.md) (**Round 11 GPT-6.2 Astra: `92/100 HOLD`** → **Round 12 Independent Clean-Context Gemini Audit: `97/100 PASS`**, plus post-audit closure of all remaining P2 items):
+- **Unified `abilityFirstObservedAt` & `onsetObservedAbilityIds`**: Eliminated cast-timestamp leaks across timeline pins, narration, canvas countdowns (`blindAge`), and event logs; proved via live Playwright **Simultaneous-First-Observation Multi-Ability Twin Testing** (`SHA-256` identical Fog DOM & canvas pixels across staggered blind casts).
+- **Strict Visual Actor Attribution**: Required direct `reason === 'los'` (never recon pings) before revealing Ultimate Orb captors, Spike planters, or defusers in Team POV, and froze corpse coordinates at chronological latest death.
+- **Multi-Game Bridge & Parser Resilience**: Added `deltaGames` first-bind game isolation, `gameplayClosed` cutoff after `game-ended-round`, unlocated-ability accounting (`utilityIntel` counts without spatial fabrication), loopback `Host`/`Origin`/`Sec-Fetch-Site` bridge guards, and CSV premature-EOF rejection.

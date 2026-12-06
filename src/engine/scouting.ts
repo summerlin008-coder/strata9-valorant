@@ -355,9 +355,10 @@ function buildSiteSplits(series: MatchSeries): SiteSplitStat[] {
 
   const stats = sites.map((site) => {
     const matching = series.rounds.filter((r) => inferTargetSite(r) === site);
-    const atkTeam: TeamId =
-      matching[0]?.c9Side === 'ATK' ? 'C9' : 'OPP';
-    const wins = matching.filter((r) => r.winner === atkTeam).length;
+    const wins = matching.filter((r) => {
+      const atkTeam: TeamId = r.c9Side === 'ATK' ? 'C9' : 'OPP';
+      return r.winner === atkTeam;
+    }).length;
     const rawShare = totalWithSite > 0 ? (matching.length / totalWithSite) * 100 : 0;
     return {
       site,
@@ -459,6 +460,7 @@ function buildHeatmaps(series: MatchSeries): MatchScoutingReport['heatmaps'] {
     }
 
     for (const ab of round.abilities) {
+      if (ab.unlocated) continue;
       utilityCasts.push({
         x: ab.x,
         y: ab.y,

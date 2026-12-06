@@ -21,8 +21,11 @@ describe('matchAggregator — Multi-Match Cross-Series Aggregation', () => {
     expect(agg.map).toBe('ascent');
     expect(agg.rounds).toHaveLength(m1.rounds.length + m2.rounds.length);
     expect(agg.rounds[0].roundNumber).toBe(1);
+    expect(agg.rounds[0].sourceRoundNumber).toBe(1);
+    expect(agg.rounds[0].sourceGameNumber).toBe(1);
     expect(agg.rounds[m1.rounds.length].roundNumber).toBe(m1.rounds.length + 1);
     expect(agg.rounds[m1.rounds.length].playbookTagEn).toContain('[M2 vs G2 R1]');
+    expect(agg.id).toContain('-g1');
 
     const utilReport = analyzeUtilityPlacement(agg, {
       team: 'C9',
@@ -35,10 +38,35 @@ describe('matchAggregator — Multi-Match Cross-Series Aggregation', () => {
     expect(utilReport.eligibleRounds).toBe(16);
   });
 
-  it('returns single series cleanly and rejects mismatched maps or empty input', () => {
+  it('returns single series cleanly and rejects mismatched maps, duplicates, or incompatible teams', () => {
     const single = mergeSeriesForScouting([BUILTIN_SERIES.haven]);
     expect(single.id).toBe(BUILTIN_SERIES.haven.id);
     expect(() => mergeSeriesForScouting([])).toThrow();
+    expect(() => mergeSeriesForScouting([BUILTIN_SERIES.ascent, BUILTIN_SERIES.haven])).toThrow();
+    expect(() => mergeSeriesForScouting([BUILTIN_SERIES.ascent, BUILTIN_SERIES.ascent])).toThrow();
+    expect(() =>
+      mergeSeriesForScouting([
+        BUILTIN_SERIES.ascent,
+        {
+          ...BUILTIN_SERIES.ascent,
+          id: 'other-team-ascent',
+          seriesId: '9999',
+          c9TeamName: 'LOUD',
+          oppTeamName: 'NRG',
+        },
+      ])
+    ).toThrow();
+    expect(() =>
+      mergeSeriesForScouting([
+        BUILTIN_SERIES.ascent,
+        {
+          ...BUILTIN_SERIES.ascent,
+          id: 'empty-ascent',
+          seriesId: '7777',
+          rounds: [],
+        },
+      ])
+    ).toThrow();
   });
 
   const localDataDir = path.resolve(process.cwd(), '../stl-hackathon-2026-grid-starter');
@@ -48,7 +76,7 @@ describe('matchAggregator — Multi-Match Cross-Series Aggregation', () => {
   const sup2972883 = path.join(localDataDir, 'val-ability-supplements/2972883.jsonl.zst');
 
   it.skipIf(!fs.existsSync(feed2843066) || !fs.existsSync(feed2972883))(
-    'merges 1Hz VCT Haven (100T) + 5Hz Game Changers Haven (FlyQuest Red) into 40+ rounds',
+    'merges VCT Haven (2843066 5Hz) + Game Changers Haven (2972883 5Hz) into 40+ rounds',
     () => {
       const m1 = parseRealGridSeries(new Uint8Array(fs.readFileSync(feed2843066)), {
         gameNumber: 1,
@@ -64,12 +92,40 @@ describe('matchAggregator — Multi-Match Cross-Series Aggregation', () => {
       });
       expect(m1.map).toBe('haven');
       expect(m2.map).toBe('haven');
+      expect(m1.sampleRateHz).toBe(5);
       expect(m2.sampleRateHz).toBeGreaterThanOrEqual(4);
 
       const agg = mergeSeriesForScouting([m1, m2]);
       expect(agg.map).toBe('haven');
       expect(agg.rounds.length).toBe(m1.rounds.length + m2.rounds.length);
       expect(agg.rounds.length).toBeGreaterThanOrEqual(40);
+      expect(agg.sampleRateHzMin).toBe(5);
+      expect(agg.sampleRateHz).toBe(5);
+      expect(agg.rounds[0].sampleRateHz).toBe(5);
+      expect(agg.rounds[agg.rounds.length - 1].sampleRateHz).toBe(5);
     }
   );
+
+  it('propagates partial-match status through multi-match aggregation and preserves 1-5Hz range', () => {
+    const partialAscent = {
+      ...BUILTIN_SERIES.ascent,
+      id: 'partial-a',
+      seriesId: '8888',
+      sampleRateHz: 5,
+      isPartialMatch: true,
+    };
+    const fullAscent = {
+      ...BUILTIN_SERIES.ascent,
+      id: 'full-a',
+      seriesId: '8889',
+      sampleRateHz: 1,
+      isPartialMatch: false,
+    };
+    const agg = mergeSeriesForScouting([fullAscent, partialAscent]);
+    expect(agg.isPartialMatch).toBe(true);
+    expect(agg.sampleRateHzMin).toBe(1);
+    expect(agg.sampleRateHz).toBe(5);
+    expect(agg.rounds[0].sampleRateHz).toBe(1);
+    expect(agg.rounds[fullAscent.rounds.length].sampleRateHz).toBe(5);
+  });
 });

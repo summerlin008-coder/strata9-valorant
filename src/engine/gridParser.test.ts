@@ -393,4 +393,13 @@ describe('gridParser — official Riot world-to-minimap transform', () => {
     expect(spike.x).toBeCloseTo(0.2855, 3);
     expect(spike.y).toBeCloseTo(0.7373, 3);
   });
+
+  it('explicitly stamps dataSource: demo-preview on every exported built-in preview series', async () => {
+    const { BUILTIN_SERIES } = await import('./sampleData');
+    const entries = Object.values(BUILTIN_SERIES);
+    expect(entries.length).toBeGreaterThanOrEqual(2);
+    for (const series of entries) {
+      expect(series.dataSource).toBe('demo-preview');
+    }
+  });
 });

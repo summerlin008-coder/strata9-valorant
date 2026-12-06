@@ -40,6 +40,7 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
         <button
           type="button"
           className={`intel-team-btn ${!isSelf ? 'active-opp' : ''}`}
+          aria-pressed={!isSelf}
           onClick={() => onChangeFilter({ ...filter, team: 'OPP' })}
         >
           {lang === 'zh' ? `侦察狙位 · ${oppName}` : `Scout ${oppName}`}
@@ -47,6 +48,7 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
         <button
           type="button"
           className={`intel-team-btn ${isSelf ? 'active-c9' : ''}`}
+          aria-pressed={isSelf}
           onClick={() => onChangeFilter({ ...filter, team: 'C9' })}
         >
           {lang === 'zh' ? `自检狙位 · ${c9Name}` : `Self-Scout ${c9Name}`}
@@ -61,6 +63,7 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
               key={s}
               type="button"
               className={`mini-chip ${filter.side === s ? 'active' : ''}`}
+              aria-pressed={filter.side === s}
               onClick={() => onChangeFilter({ ...filter, side: s })}
             >
               {s}
@@ -74,6 +77,7 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
               key={w}
               type="button"
               className={`mini-chip ${filter.weapon === w ? 'active' : ''}`}
+              aria-pressed={filter.weapon === w}
               onClick={() => onChangeFilter({ ...filter, weapon: w })}
             >
               {w === 'all' ? (lang === 'zh' ? '全部' : 'Both') : w === 'operator' ? 'OP' : 'ODIN'}
@@ -92,6 +96,7 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
               key={tw}
               type="button"
               className={`mini-chip mono ${filter.timeWindow === tw ? 'active' : ''}`}
+              aria-pressed={filter.timeWindow === tw}
               onClick={() => onChangeFilter({ ...filter, timeWindow: tw })}
             >
               {tw === 'all' ? (lang === 'zh' ? '全程' : 'All') : `${tw}s`}
@@ -212,58 +217,53 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
           report.clusters.map((cl) => {
             const isSelected = selectedClusterId === cl.id;
             return (
-              <div
-                key={cl.id}
-                className={`intel-card ${isSelected ? 'selected-op' : ''}`}
-                onClick={() => onSelectCluster(isSelected ? null : cl)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectCluster(isSelected ? null : cl);
-                  }
-                }}
-              >
-                <div className="intel-card-top">
-                  <div className="op-badge-pair">
-                    <span className="op-weapon-pill">{cl.weapon.toUpperCase()}</span>
-                    <span className={`stance-pill stance-${cl.stance}`}>
-                      {cl.stance === 'aggressive'
-                        ? lang === 'zh'
-                          ? '前压激进'
-                          : 'AGGRESSIVE'
-                        : lang === 'zh'
-                          ? '稳健架点'
-                          : 'PASSIVE'}
+              <div key={cl.id} className={`intel-card ${isSelected ? 'selected-op' : ''}`}>
+                <button
+                  type="button"
+                  className="intel-card-select-btn"
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCluster(isSelected ? null : cl)}
+                >
+                  <div className="intel-card-top">
+                    <div className="op-badge-pair">
+                      <span className="op-weapon-pill">{cl.weapon.toUpperCase()}</span>
+                      <span className={`stance-pill stance-${cl.stance}`}>
+                        {cl.stance === 'aggressive'
+                          ? lang === 'zh'
+                            ? '前压激进'
+                            : 'AGGRESSIVE'
+                          : lang === 'zh'
+                            ? '稳健架点'
+                            : 'PASSIVE'}
+                      </span>
+                    </div>
+                    <span className="op-ratio mono">
+                      {cl.roundsPresent}/{cl.totalHeavyRounds}R · {cl.roundRatePct}%
                     </span>
                   </div>
-                  <span className="op-ratio mono">
-                    {cl.roundsPresent}/{cl.totalHeavyRounds}R · {cl.roundRatePct}%
-                  </span>
-                </div>
 
-                <div className="intel-card-title">
-                  {cl.playerName} <span className="intel-agent">({cl.agent})</span> ·{' '}
-                  <span className="op-zone-name">{cl.zone}</span>
-                </div>
+                  <div className="intel-card-title">
+                    {cl.playerName} <span className="intel-agent">({cl.agent})</span> ·{' '}
+                    <span className="op-zone-name">{cl.zone}</span>
+                  </div>
 
-                <div className="intel-card-insight">
-                  {lang === 'zh' ? cl.summaryZh : cl.summaryEn}
-                </div>
+                  <div className="intel-card-insight">
+                    {lang === 'zh' ? cl.summaryZh : cl.summaryEn}
+                  </div>
 
-                <div className="intel-card-counter">
-                  <span className="counter-tag">
-                    {isSelf
-                      ? lang === 'zh'
-                        ? '自检调整'
-                        : 'SELF-FIX'
-                      : lang === 'zh'
-                        ? '反狙方案'
-                        : 'ANTI-OP'}
-                  </span>
-                  <span>{lang === 'zh' ? cl.counterZh : cl.counterEn}</span>
-                </div>
+                  <div className="intel-card-counter">
+                    <span className="counter-tag">
+                      {isSelf
+                        ? lang === 'zh'
+                          ? '自检调整'
+                          : 'SELF-FIX'
+                        : lang === 'zh'
+                          ? '反狙方案'
+                          : 'ANTI-OP'}
+                    </span>
+                    <span>{lang === 'zh' ? cl.counterZh : cl.counterEn}</span>
+                  </div>
+                </button>
 
                 <div className="intel-card-footer">
                   <span className="mono intel-proof-meta">
@@ -272,8 +272,12 @@ export const OperatorProfilerPanel: React.FC<OperatorProfilerPanelProps> = ({
                   <button
                     type="button"
                     className="jump-proof-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    aria-label={
+                      lang === 'zh'
+                        ? `跳转证据 R${cl.proofRoundNumber} @ ${cl.proofTimeSec.toFixed(1)}s`
+                        : `Jump Proof R${cl.proofRoundNumber} @ ${cl.proofTimeSec.toFixed(1)}s`
+                    }
+                    onClick={() => {
                       onSelectCluster(cl);
                       onJumpToProof(cl.proofRoundNumber, cl.proofTimeSec, cl.zone);
                     }}

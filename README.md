@@ -3,6 +3,8 @@
 > **Cloud9 × JetBrains: Sky's The Limit Hackathon 2026** — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) + Bonus Track (`Best AI-Powered Workflow Story`)
 
 **Live Static Demo (Zero Setup):** https://summerlin008-coder.github.io/strata9-valorant/  
+**Demo Walkthrough (`91s` · `1280×720` · `30 fps`):** [`demo/Strata9_VCT_Demo_2026.mp4`](demo/Strata9_VCT_Demo_2026.mp4) ([Cover Thumbnail](demo/Strata9_VCT_Demo_2026_thumbnail.png))  
+**Audit & Design:** [`docs/CROSS_MODEL_REVIEW.md`](docs/CROSS_MODEL_REVIEW.md) (`97/100 PASS`) · [`DESIGN.md`](DESIGN.md) · [`docs/screenshots/`](docs/screenshots/)  
 **Bilingual Docs:** [English PRD & Architecture](docs/en/01_RESEARCH_AND_PRD.md) · [中文产品与架构文档](docs/zh/01_RESEARCH_AND_PRD.md) · [AI Workflow Story](AI_SHOWCASE.md) · [Changelog (EN)](docs/en/CHANGELOG.md) / [迭代日志 (中文)](docs/zh/CHANGELOG.md)
 
 ---
@@ -52,11 +54,13 @@ git sparse-checkout set meta val/series.csv \
 ```
 Then run `npm run dev` in `strata9-valorant` (or set `STL_DATA_DIR=/path/to/stl-hackathon-2026-grid-starter`). Vite's local read-only bridge (`/api/grid/catalog`, `/api/grid/match`, `/api/grid/aggregate`) auto-discovers every `.jsonl.zst` series and 3D ability supplement on disk — including `5Hz` Cloud9 Game Changers matches and 1-click **Multi-Series Aggregation**.
 
-### 3. Tests, Production Build & License Guard
+### 3. Tests, Production Build & Truth/License Guards
 ```bash
-npm test              # 15 Vitest suites, 54 assertions
-npm run build         # TypeScript strict check (tsc -b) + Vite bundle
-npm run verify:license # Verifies zero GRID .zst/.jsonl data files exist in git
+npm test                                    # 17 Vitest suites, 72 assertions
+npm run verify:license                      # Verifies zero GRID .zst/.jsonl data files exist in git
+npm run build                               # TypeScript strict check (tsc -b) + Vite bundle
+node scripts/verify_truth.mjs --require-dist # Provenance, secret, worker bundle & dist audit
+npm run test:browser                        # Headless Chromium regression across 1280x720 & 390x844
 ```
 
 ---

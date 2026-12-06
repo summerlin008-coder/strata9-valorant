@@ -3,14 +3,16 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import {
-  computePovVisibility,
+  derivePovFrameState,
+  getPovScopedPlayerTrail,
+  type PovFrameState,
   type PovMode,
 } from '../engine/fogAndResources';
-import { getActiveAbilities, getPlayerTrail, interpolatePlayers } from '../engine/gridParser';
 import {
   buildWalkabilityMaskFromImage,
   buildWallContourCanvas,
@@ -63,7 +65,7 @@ export interface DrawShape {
 export interface TacticalMapCanvasHandle {
   setHeatmaps: (next: Record<HeatmapLayer, boolean>) => void;
   setOverlays: (next: { territory?: boolean; tactics?: boolean }) => void;
-  setWhiteboard: (on: boolean, shapes?: DrawShape[]) => void;
+  setWhiteboard: (on: boolean, shapes?: DrawShape[], opts?: { silent?: boolean }) => void;
   setPovMode: (mode: PovMode) => void;
   cyclePovMode: () => void;
   toggleTactics: () => void;
@@ -72,13 +74,28 @@ export interface TacticalMapCanvasHandle {
   toggleWhiteboard: () => void;
   pinSnapshot: () => void;
   captureSnapshotDataUrl: () => string | null;
+  getWalkMask: (mapId: MapId) => WalkabilityMask | null;
+  ensureWalkMask: (mapId: MapId) => Promise<WalkabilityMask | null>;
+}
+
+interface CanvasRectObstacle {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 interface TacticalMapCanvasProps {
   mapId: MapId;
+  datasetKey?: string;
   round: RoundData;
   currentTime: number;
   lang?: 'en' | 'zh';
+  povMode?: PovMode;
+  onChangePovMode?: (mode: PovMode) => void;
+  povFrame?: PovFrameState;
+  onWalkMaskLoaded?: (mapId: MapId, mask: WalkabilityMask | null) => void;
+  tourWhiteboardShapes?: DrawShape[] | null;
   heatmaps?: {
     openingDuels: HeatPoint[];
     defaultFootprint: HeatPoint[];
@@ -104,6 +121,11 @@ interface TacticalMapCanvasProps {
   onPauseForWhiteboard?: () => void;
   onPinSnapshot?: (snapshot: PinnedSnapshot) => void;
   onRequestBookmark?: () => void;
+  tourStep?: number | null;
+  tourCaption?: string;
+  onSelectTourStep?: (step: number) => void;
+  onAdvanceTourStep?: () => void;
+  onStopTour?: () => void;
 }
 
 const TEAM_COLORS = {
@@ -250,6 +272,110 @@ function computeAliveTokenOffsets(
   return offsets;
 }
 
+function drawNonOverlappingAnnotationPill(
+  ctx: CanvasRenderingContext2D,
+  anchorX: number,
+  anchorY: number,
+  text: string,
+  strokeCss: string,
+  canvasWidth: number,
+  canvasHeight: number,
+  placedPills: CanvasRectObstacle[],
+  obstacleRects: CanvasRectObstacle[]
+): boolean {
+  ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+  const maxWidth = Math.max(76, Math.min(280, canvasWidth - 20));
+  let label = text.length > 46 ? `${text.slice(0, 45)}…` : text;
+  while (label.length > 6 && ctx.measureText(label).width + 12 > maxWidth) {
+    label = `${label.slice(0, -4)}…`;
+  }
+  const tw = ctx.measureText(label).width + 12;
+  const th = 17;
+  if (tw > canvasWidth - 16 || th > canvasHeight - 36) return false;
+
+  const rectsOverlap = (ax: number, ay: number, aw: number, ah: number, b: CanvasRectObstacle, padX: number, padY: number) =>
+    ax < b.x + b.w + padX && ax + aw + padX > b.x && ay < b.y + b.h + padY && ay + ah + padY > b.y;
+
+  const candidates = [
+    { dx: 0, dy: -28 },
+    { dx: 0, dy: 24 },
+    { dx: tw * 0.55 + 22, dy: -16 },
+    { dx: -(tw * 0.55 + 22), dy: -16 },
+    { dx: tw * 0.55 + 24, dy: 20 },
+    { dx: -(tw * 0.55 + 24), dy: 20 },
+    { dx: 135, dy: 0 },
+    { dx: -135, dy: 0 },
+    { dx: 155, dy: -28 },
+    { dx: -155, dy: -28 },
+    { dx: 0, dy: -52 },
+    { dx: 0, dy: 48 },
+  ];
+
+  let bestBx: number | null = null;
+  let bestBy: number | null = null;
+  let bestScore = Infinity;
+
+  for (const c of candidates) {
+    const rawBx = anchorX + c.dx - tw / 2;
+    const rawBy = anchorY + c.dy - th / 2;
+    const bx = Math.max(8, Math.min(canvasWidth - tw - 8, rawBx));
+    const by = Math.max(8, Math.min(canvasHeight - th - 28, rawBy));
+    if (bx < 8 || bx + tw > canvasWidth - 8 || by < 8 || by + th > canvasHeight - 28) continue;
+
+    // Strictly reject any overlap with another already-placed annotation pill
+    if (placedPills.some((prev) => rectsOverlap(bx, by, tw, th, prev, 6, 5))) {
+      continue;
+    }
+
+    let penalty = Math.hypot(c.dx, c.dy) * 0.12 + Math.hypot(bx - rawBx, by - rawBy) * 0.5;
+    for (const obs of obstacleRects) {
+      if (rectsOverlap(bx, by, tw, th, obs, 5, 4)) {
+        penalty += 550;
+      }
+    }
+    if (penalty < bestScore) {
+      bestScore = penalty;
+      bestBx = bx;
+      bestBy = by;
+    }
+  }
+
+  // Suppress if every candidate position collides with existing pills or sits unacceptably buried
+  if (bestBx === null || bestBy === null || bestScore > 650) {
+    return false;
+  }
+
+  placedPills.push({ x: bestBx, y: bestBy, w: tw, h: th });
+
+  const pillCx = bestBx + tw / 2;
+  const pillCy = bestBy + th / 2;
+  if (Math.hypot(pillCx - anchorX, pillCy - anchorY) > 18) {
+    ctx.save();
+    ctx.strokeStyle = strokeCss;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(anchorX, anchorY);
+    ctx.lineTo(pillCx, pillCy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = 'rgba(7, 11, 19, 0.92)';
+  ctx.strokeStyle = strokeCss;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.roundRect(bestBx, bestBy, tw, th, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, bestBx + 6, bestBy + th / 2);
+  return true;
+}
+
 function drawPlayer(
   ctx: CanvasRenderingContext2D,
   p: PlayerSample,
@@ -262,7 +388,9 @@ function drawPlayer(
   tokenOffset: { dx: number; dy: number } = { dx: 0, dy: 0 },
   walkMask: WalkabilityMask | null = null,
   activeSmokes: SmokeOccluder[] = [],
-  focusState: 'none' | 'focused' | 'dimmed' = 'none'
+  focusState: 'none' | 'focused' | 'dimmed' = 'none',
+  povMode: PovMode = 'ALL',
+  inspectable = true
 ) {
   const px = offsetX + p.x * size + (p.alive ? tokenOffset.dx : 0);
   const py = offsetY + p.y * size + (p.alive ? tokenOffset.dy : 0);
@@ -294,108 +422,121 @@ function drawPlayer(
     ctx.globalAlpha = 0.34;
   }
 
-  // Movement trail (last 2.5s normally, or full 15s golden breadcrumb trail when Spotlighted)
+  // Movement trail (segmented cleanly across Fog windows so hidden teleport legs never bridge walls)
   const trailSpan = focusState === 'focused' ? 15 : 2.5;
-  const trail = getPlayerTrail(round, p.id, timeSec, trailSpan);
-  if (trail.length > 1) {
+  const trailSegments = inspectable
+    ? getPovScopedPlayerTrail(round, p, timeSec, trailSpan, povMode, walkMask, true)
+    : [];
+  const totalPts = trailSegments.reduce((acc, s) => acc + s.length, 0);
+  if (totalPts > 1) {
     ctx.save();
-    for (let i = 1; i < trail.length; i++) {
-      const a = trail[i - 1];
-      const b = trail[i];
-      const frac = i / trail.length;
-      const alpha = focusState === 'focused' ? 0.25 + frac * 0.65 : frac * 0.45;
-      ctx.strokeStyle =
-        focusState === 'focused'
-          ? `rgba(250, 204, 21, ${alpha})`
-          : p.team === 'C9'
-            ? `rgba(0, 174, 239, ${alpha})`
-            : `rgba(255, 70, 85, ${alpha})`;
-      ctx.lineWidth = focusState === 'focused' ? 2.8 : 2;
-      ctx.beginPath();
-      ctx.moveTo(offsetX + a.x * size, offsetY + a.y * size);
-      ctx.lineTo(offsetX + b.x * size, offsetY + b.y * size);
-      ctx.stroke();
+    let seenPts = 0;
+    for (const trail of trailSegments) {
+      if (trail.length < 2) {
+        seenPts += trail.length;
+        continue;
+      }
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1];
+        const b = trail[i];
+        const frac = (seenPts + i) / totalPts;
+        const alpha = focusState === 'focused' ? 0.25 + frac * 0.65 : frac * 0.45;
+        ctx.strokeStyle =
+          focusState === 'focused'
+            ? `rgba(250, 204, 21, ${alpha})`
+            : p.team === 'C9'
+              ? `rgba(0, 174, 239, ${alpha})`
+              : `rgba(255, 70, 85, ${alpha})`;
+        ctx.lineWidth = focusState === 'focused' ? 2.8 : 2;
+        ctx.beginPath();
+        ctx.moveTo(offsetX + a.x * size, offsetY + a.y * size);
+        ctx.lineTo(offsetX + b.x * size, offsetY + b.y * size);
+        ctx.stroke();
+      }
+      seenPts += trail.length;
     }
     ctx.restore();
   }
 
-  // Wall- & smoke-occluded 2D Line-of-Sight (LOS) vision cone
-  const isOp = p.hasOperator || p.weapon === 'Operator';
-  const maxLosRange = isOp ? 0.34 : 0.155;
-  const halfFov = isOp ? 0.15 : 0.4;
-  const losPoly = castLosCone(
-    walkMask,
-    p.x,
-    p.y,
-    p.aimRad,
-    halfFov,
-    maxLosRange,
-    activeSmokes,
-    isOp ? 16 : 22
-  );
+  // Wall- & smoke-occluded 2D Line-of-Sight (LOS) vision cone & center ray (only when directly inspectable)
+  const isOp = inspectable && (p.hasOperator || p.weapon === 'Operator');
+  if (inspectable) {
+    const maxLosRange = isOp ? 0.34 : 0.155;
+    const halfFov = isOp ? 0.15 : 0.4;
+    const losPoly = castLosCone(
+      walkMask,
+      p.x,
+      p.y,
+      p.aimRad,
+      halfFov,
+      maxLosRange,
+      activeSmokes,
+      isOp ? 16 : 22
+    );
 
-  ctx.save();
-  if (losPoly.length > 2) {
-    const gradR = maxLosRange * size;
-    const coneGrad = ctx.createRadialGradient(px, py, 2, px, py, gradR);
-    if (isOp) {
-      coneGrad.addColorStop(
-        0,
-        p.team === 'C9' ? 'rgba(56, 189, 248, 0.36)' : 'rgba(251, 191, 36, 0.34)'
-      );
-      coneGrad.addColorStop(
-        1,
-        p.team === 'C9' ? 'rgba(56, 189, 248, 0.02)' : 'rgba(251, 191, 36, 0.02)'
-      );
-    } else {
-      coneGrad.addColorStop(
-        0,
-        p.team === 'C9' ? 'rgba(0, 174, 239, 0.30)' : 'rgba(255, 70, 85, 0.28)'
-      );
-      coneGrad.addColorStop(
-        1,
-        p.team === 'C9' ? 'rgba(0, 174, 239, 0.02)' : 'rgba(255, 70, 85, 0.02)'
-      );
+    ctx.save();
+    if (losPoly.length > 2) {
+      const gradR = maxLosRange * size;
+      const coneGrad = ctx.createRadialGradient(px, py, 2, px, py, gradR);
+      if (isOp) {
+        coneGrad.addColorStop(
+          0,
+          p.team === 'C9' ? 'rgba(56, 189, 248, 0.36)' : 'rgba(251, 191, 36, 0.34)'
+        );
+        coneGrad.addColorStop(
+          1,
+          p.team === 'C9' ? 'rgba(56, 189, 248, 0.02)' : 'rgba(251, 191, 36, 0.02)'
+        );
+      } else {
+        coneGrad.addColorStop(
+          0,
+          p.team === 'C9' ? 'rgba(0, 174, 239, 0.30)' : 'rgba(255, 70, 85, 0.28)'
+        );
+        coneGrad.addColorStop(
+          1,
+          p.team === 'C9' ? 'rgba(0, 174, 239, 0.02)' : 'rgba(255, 70, 85, 0.02)'
+        );
+      }
+      ctx.fillStyle = coneGrad;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let i = 1; i < losPoly.length; i++) {
+        ctx.lineTo(
+          offsetX + losPoly[i].x * size + tokenOffset.dx * 0.25,
+          offsetY + losPoly[i].y * size + tokenOffset.dy * 0.25
+        );
+      }
+      ctx.closePath();
+      ctx.fill();
     }
-    ctx.fillStyle = coneGrad;
+
+    // Center sightline ray (stops cleanly at exact wall/smoke; crisp laser for Operator)
+    const centerHit = castSingleLosRay(
+      walkMask,
+      p.x,
+      p.y,
+      p.aimRad,
+      isOp ? maxLosRange : maxLosRange * 0.85,
+      activeSmokes
+    );
+    ctx.strokeStyle = isOp
+      ? p.team === 'C9'
+        ? 'rgba(56, 189, 248, 0.85)'
+        : 'rgba(251, 191, 36, 0.88)'
+      : p.team === 'C9'
+        ? 'rgba(0, 174, 239, 0.55)'
+        : 'rgba(255, 70, 85, 0.55)';
+    ctx.lineWidth = isOp ? 1.7 : 1.05;
+    if (isOp) ctx.setLineDash([5, 3]);
     ctx.beginPath();
     ctx.moveTo(px, py);
-    for (let i = 1; i < losPoly.length; i++) {
-      ctx.lineTo(
-        offsetX + losPoly[i].x * size + tokenOffset.dx * 0.25,
-        offsetY + losPoly[i].y * size + tokenOffset.dy * 0.25
-      );
-    }
-    ctx.closePath();
-    ctx.fill();
+    ctx.lineTo(offsetX + centerHit.x * size, offsetY + centerHit.y * size);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  // Center sightline ray (stops cleanly at exact wall/smoke; crisp laser for Operator)
-  const centerHit = castSingleLosRay(
-    walkMask,
-    p.x,
-    p.y,
-    p.aimRad,
-    isOp ? maxLosRange : maxLosRange * 0.85,
-    activeSmokes
-  );
-  ctx.strokeStyle = isOp
-    ? p.team === 'C9'
-      ? 'rgba(56, 189, 248, 0.85)'
-      : 'rgba(251, 191, 36, 0.88)'
-    : p.team === 'C9'
-      ? 'rgba(0, 174, 239, 0.55)'
-      : 'rgba(255, 70, 85, 0.55)';
-  ctx.lineWidth = isOp ? 1.7 : 1.05;
-  if (isOp) ctx.setLineDash([5, 3]);
-  ctx.beginPath();
-  ctx.moveTo(px, py);
-  ctx.lineTo(offsetX + centerHit.x * size, offsetY + centerHit.y * size);
-  ctx.stroke();
-  ctx.restore();
-
   // Audible footstep sound ring when sprinting / running (> 4.0 m/s)
-  if ((p.staminaMode === 'run' || p.staminaMode === 'knife') && (p.speedMps ?? 0) >= 4.0) {
+  if (inspectable && (p.staminaMode === 'run' || p.staminaMode === 'knife') && (p.speedMps ?? 0) >= 4.0) {
     const soundR = Math.max(18, size * 0.044);
     ctx.save();
     ctx.strokeStyle =
@@ -410,7 +551,7 @@ function drawPlayer(
 
   const radius = Math.max(8, size * 0.0155);
 
-  if (p.hasSpike) {
+  if (inspectable && p.hasSpike) {
     ctx.save();
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 2.2;
@@ -422,20 +563,31 @@ function drawPlayer(
     ctx.restore();
   }
 
-  const hpRatio = Math.max(0, Math.min(1, p.hp / 100));
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(px, py, radius + 2.2, 0, Math.PI * 2);
-  ctx.stroke();
-
-  if (hpRatio > 0) {
-    ctx.strokeStyle = hpRatio > 0.35 ? '#E2E8F0' : '#F59E0B';
+  if (inspectable) {
+    const hpRatio = Math.max(0, Math.min(1, p.hp / 100));
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(px, py, radius + 2.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+    ctx.arc(px, py, radius + 2.2, 0, Math.PI * 2);
     ctx.stroke();
+
+    if (hpRatio > 0) {
+      ctx.strokeStyle = hpRatio > 0.35 ? '#E2E8F0' : '#F59E0B';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, radius + 2.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+      ctx.stroke();
+    }
+  } else {
+    // Recon-revealed silhouette outline without fabricated HP, Spike, or aim angle
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.arc(px, py, radius + 2.8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   ctx.restore();
 
@@ -490,7 +642,7 @@ function drawPlayer(
   }
 
   // v3.0 Heavy-weapon pip (OP / OD) cleanly anchored bottom-left, opposite top-right Role badge
-  if (p.hasOperator || p.weapon === 'Operator' || p.hasOdin || p.weapon === 'Odin') {
+  if (inspectable && (p.hasOperator || p.weapon === 'Operator' || p.hasOdin || p.weapon === 'Odin')) {
     const isOpTag = p.hasOperator || p.weapon === 'Operator';
     const wbx = px - radius * 1.15;
     const wby = py + radius * 0.45;
@@ -598,9 +750,15 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   function TacticalMapCanvas(
     {
       mapId,
+      datasetKey,
       round,
       currentTime,
       lang = 'en',
+      povMode: povModeProp,
+      onChangePovMode,
+      povFrame: povFrameProp,
+      onWalkMaskLoaded,
+      tourWhiteboardShapes = null,
       heatmaps,
       utilityOverlay,
       operatorOverlay,
@@ -612,6 +770,11 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       onPauseForWhiteboard,
       onPinSnapshot,
       onRequestBookmark,
+      tourStep = null,
+      tourCaption,
+      onSelectTourStep,
+      onAdvanceTourStep,
+      onStopTour,
     },
     ref
   ) {
@@ -631,7 +794,21 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const [territoryOn, setTerritoryOn] = useState(false);
     const [layersMenuOpen, setLayersMenuOpen] = useState(false);
     const layersMenuRef = useRef<HTMLDivElement | null>(null);
-    const [povMode, setPovMode] = useState<PovMode>('ALL');
+    const layersTriggerRef = useRef<HTMLButtonElement | null>(null);
+    const layersMenuElRef = useRef<HTMLDivElement | null>(null);
+    const [localPovMode, setLocalPovMode] = useState<PovMode>('ALL');
+    const povMode = povModeProp ?? localPovMode;
+    const setPovMode = useCallback(
+      (next: PovMode | ((prev: PovMode) => PovMode)) => {
+        if (onChangePovMode) {
+          const resolved = typeof next === 'function' ? next(povMode) : next;
+          onChangePovMode(resolved);
+        } else {
+          setLocalPovMode(next);
+        }
+      },
+      [onChangePovMode, povMode]
+    );
     const [rulerOn, setRulerOn] = useState(false);
     const territoryCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -643,7 +820,14 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         }
       };
       const onEsc = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setLayersMenuOpen(false);
+        if (e.key === 'Escape') {
+          const wasInMenu =
+            layersMenuRef.current && layersMenuRef.current.contains(document.activeElement);
+          setLayersMenuOpen(false);
+          if (wasInMenu) {
+            window.requestAnimationFrame(() => layersTriggerRef.current?.focus());
+          }
+        }
       };
       window.addEventListener('mousedown', onDocClick);
       window.addEventListener('keydown', onEsc);
@@ -654,80 +838,234 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     }, [layersMenuOpen]);
     const [rulerLine, setRulerLine] = useState<{ start: Point2D; end: Point2D } | null>(null);
     const rulerDraggingRef = useRef(false);
+    const activePointerIdRef = useRef<number | null>(null);
     const [wbTool, setWbTool] = useState<WhiteboardTool>('arrow');
     const [wbColor, setWbColor] = useState('#00AEEF');
     const [shapes, setShapes] = useState<DrawShape[]>([]);
+    const effectiveShapes = tourWhiteboardShapes ?? shapes;
     const [pinFeedback, setPinFeedback] = useState(false);
     const [mapImageVersion, setMapImageVersion] = useState(0);
-    const [hoveredPlayer, setHoveredPlayer] = useState<{
-      player: PlayerSample;
-      x: number;
-      y: number;
-      canvasWidth: number;
-      canvasHeight: number;
-    } | null>(null);
+    const [canvasLayoutVersion, setCanvasLayoutVersion] = useState(0);
+    const [hoverPointer, setHoverPointer] = useState<{ x: number; y: number } | null>(null);
     const activeShapeRef = useRef<DrawShape | null>(null);
     const mapImagesRef = useRef<Partial<Record<MapId, HTMLImageElement>>>({});
     const walkMasksRef = useRef<Partial<Record<MapId, WalkabilityMask>>>({});
     const wallContoursRef = useRef<Partial<Record<MapId, HTMLCanvasElement>>>({});
+    const mapLoadPromisesRef = useRef<Partial<Record<MapId, Promise<WalkabilityMask | null>>>>({});
+    const mapLoadAttemptRef = useRef<Partial<Record<MapId, number>>>({});
+    const onWalkMaskLoadedRef = useRef(onWalkMaskLoaded);
+    onWalkMaskLoadedRef.current = onWalkMaskLoaded;
 
+    const isMountedRef = useRef(true);
+    const pinTimeoutRef = useRef<number | null>(null);
+    const pendingMapCancelsRef = useRef<Set<() => void>>(new Set());
     useEffect(() => {
-      const existing = mapImagesRef.current[mapId];
-      if (existing) {
-        if (existing.complete && existing.naturalWidth > 0) {
-          if (!walkMasksRef.current[mapId]) {
-            const m = buildWalkabilityMaskFromImage(existing, 256);
-            if (m) {
-              walkMasksRef.current[mapId] = m;
-              const contour = buildWallContourCanvas(m);
-              if (contour) wallContoursRef.current[mapId] = contour;
-            }
+      isMountedRef.current = true;
+      return () => {
+        isMountedRef.current = false;
+        if (pinTimeoutRef.current !== null) {
+          window.clearTimeout(pinTimeoutRef.current);
+          pinTimeoutRef.current = null;
+        }
+        for (const cancel of Array.from(pendingMapCancelsRef.current)) {
+          cancel();
+        }
+        pendingMapCancelsRef.current.clear();
+      };
+    }, []);
+
+    const effectiveDatasetKey = datasetKey ?? `${mapId}:${round.roundNumber}`;
+    useEffect(() => {
+      const wbEl = wbCanvasRef.current;
+      if (wbEl && activePointerIdRef.current !== null && wbEl.hasPointerCapture?.(activePointerIdRef.current)) {
+        try {
+          wbEl.releasePointerCapture(activePointerIdRef.current);
+        } catch {
+          // Ignore stale pointer release
+        }
+      }
+      setShapes([]);
+      setRulerLine(null);
+      setHoverPointer(null);
+      activeShapeRef.current = null;
+      rulerDraggingRef.current = false;
+      activePointerIdRef.current = null;
+      wbDesiredSeqRef.current += 1;
+      const wbCanvas = wbCanvasRef.current;
+      const wbCtx = wbCanvas?.getContext('2d');
+      if (wbCanvas && wbCtx) {
+        wbCtx.clearRect(0, 0, wbCanvas.width, wbCanvas.height);
+      }
+      wbPaintedSeqRef.current = wbDesiredSeqRef.current;
+    }, [effectiveDatasetKey]);
+
+    const loadMapResources = useCallback((targetMapId: MapId): Promise<WalkabilityMask | null> => {
+      const cachedMask = walkMasksRef.current[targetMapId];
+      if (cachedMask) return Promise.resolve(cachedMask);
+      const pending = mapLoadPromisesRef.current[targetMapId];
+      if (pending) return pending;
+      if (typeof Image === 'undefined') return Promise.resolve(null);
+
+      const attemptId = (mapLoadAttemptRef.current[targetMapId] ?? 0) + 1;
+      mapLoadAttemptRef.current[targetMapId] = attemptId;
+
+      const pendingStart: Array<() => void> = [];
+      const loader = new Promise<WalkabilityMask | null>((resolve) => {
+        let settled = false;
+        let timeoutId: number | null = null;
+        let img: HTMLImageElement | null = null;
+
+        const cancelPending = () => {
+          if (settled) return;
+          settled = true;
+          if (img) {
+            img.onload = null;
+            img.onerror = null;
+          }
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          pendingMapCancelsRef.current.delete(cancelPending);
+          if (mapLoadPromisesRef.current[targetMapId] === loader) {
+            delete mapLoadPromisesRef.current[targetMapId];
+          }
+          resolve(null);
+        };
+        pendingMapCancelsRef.current.add(cancelPending);
+
+        const finalize = (mask: WalkabilityMask | null, loadedImage?: HTMLImageElement) => {
+          if (settled || mapLoadAttemptRef.current[targetMapId] !== attemptId) return;
+          settled = true;
+          if (img) {
+            img.onload = null;
+            img.onerror = null;
+          }
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          pendingMapCancelsRef.current.delete(cancelPending);
+          if (mapLoadPromisesRef.current[targetMapId] === loader) {
+            delete mapLoadPromisesRef.current[targetMapId];
+          }
+          if (!isMountedRef.current) {
+            resolve(null);
+            return;
+          }
+          if (mask) {
+            walkMasksRef.current[targetMapId] = mask;
+          }
+          if (loadedImage) {
+            mapImagesRef.current[targetMapId] = loadedImage;
+          }
+          // Settle promise BEFORE invoking callbacks so waiters resume first without throwing back into loader
+          resolve(mask);
+          try {
+            onWalkMaskLoadedRef.current?.(targetMapId, mask);
+          } catch {
+            // Protect image/mask pipeline from downstream callback failures
           }
           setMapImageVersion((v) => v + 1);
-        }
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        const m = buildWalkabilityMaskFromImage(img, 256);
-        if (m) {
-          walkMasksRef.current[mapId] = m;
-          const contour = buildWallContourCanvas(m);
-          if (contour) wallContoursRef.current[mapId] = contour;
-        }
-        setMapImageVersion((v) => v + 1);
-      };
-      img.src = `${import.meta.env.BASE_URL}maps/${mapId}.png`;
-      mapImagesRef.current[mapId] = img;
-    }, [mapId]);
+        };
+
+        pendingStart.push(() => {
+          try {
+            img = new Image();
+          } catch {
+            finalize(null);
+            return;
+          }
+
+          const imgRef = img;
+          imgRef.onload = () => {
+            if (settled || mapLoadAttemptRef.current[targetMapId] !== attemptId) return;
+            let mask: WalkabilityMask | null = null;
+            try {
+              mask = buildWalkabilityMaskFromImage(imgRef, 256);
+            } catch {
+              mask = null;
+            }
+            if (mask) {
+              try {
+                const contour = buildWallContourCanvas(mask);
+                if (contour) wallContoursRef.current[targetMapId] = contour;
+              } catch {
+                // Missing decorative wall contour must never discard a valid walkability mask
+              }
+            }
+            // Retain loaded map image even when mask extraction degrades
+            finalize(mask, imgRef);
+          };
+
+          imgRef.onerror = () => finalize(null);
+          timeoutId = window.setTimeout(() => finalize(null), 3000);
+          try {
+            imgRef.src = `${import.meta.env.BASE_URL}maps/${targetMapId}.png`;
+          } catch {
+            finalize(null);
+          }
+        });
+      });
+
+      mapLoadPromisesRef.current[targetMapId] = loader;
+      pendingStart[0]?.();
+      return loader;
+    }, []);
+
+    useEffect(() => {
+      void loadMapResources(mapId);
+    }, [mapId, loadMapResources]);
 
     const toggleHeatmap = (layer: HeatmapLayer) => {
-      setActiveHeatmaps((prev) => ({ ...prev, [layer]: !prev[layer] }));
+      const willEnable = !activeHeatmaps[layer];
+      setActiveHeatmaps((prev) => ({
+        ...prev,
+        [layer]: !prev[layer],
+      }));
+      if (willEnable && povMode !== 'ALL') {
+        setPovMode('ALL');
+      }
     };
 
-    const handleToggleWhiteboard = () => {
-      setWhiteboardOn((prev) => {
-        const next = !prev;
-        if (next) {
-          setRulerOn(false);
-          if (onPauseForWhiteboard) onPauseForWhiteboard();
+    const activateToolMode = useCallback(
+      (mode: 'whiteboard' | 'ruler' | 'none', opts?: { silent?: boolean }) => {
+        const wbEl = wbCanvasRef.current;
+        if (wbEl && activePointerIdRef.current !== null && wbEl.hasPointerCapture?.(activePointerIdRef.current)) {
+          try {
+            wbEl.releasePointerCapture(activePointerIdRef.current);
+          } catch {
+            // Ignore already-released pointer
+          }
         }
-        return next;
-      });
+        activePointerIdRef.current = null;
+        activeShapeRef.current = null;
+        rulerDraggingRef.current = false;
+        setHoverPointer(null);
+        renderWhiteboardRef.current?.(null);
+        if (mode === 'whiteboard') {
+          setRulerOn(false);
+          setRulerLine(null);
+          setWhiteboardOn(true);
+          if (!opts?.silent) onPauseForWhiteboard?.();
+        } else if (mode === 'ruler') {
+          setWhiteboardOn(false);
+          setRulerOn(true);
+        } else {
+          setWhiteboardOn(false);
+          setRulerOn(false);
+          setRulerLine(null);
+        }
+      },
+      [onPauseForWhiteboard]
+    );
+
+    const handleToggleWhiteboard = () => {
+      activateToolMode(whiteboardOn ? 'none' : 'whiteboard');
     };
 
     const handleToggleRuler = () => {
-      setRulerOn((prev) => {
-        const next = !prev;
-        if (next) {
-          setWhiteboardOn(false);
-        } else {
-          setRulerLine(null);
-        }
-        return next;
-      });
+      activateToolMode(rulerOn ? 'none' : 'ruler');
     };
 
+    const desiredRenderSeqRef = useRef(0);
+    const paintedRenderSeqRef = useRef(-1);
+    const wbDesiredSeqRef = useRef(0);
+    const wbPaintedSeqRef = useRef(-1);
     const renderWhiteboard = useCallback(
       (previewShape?: DrawShape | null) => {
         const container = containerRef.current;
@@ -753,23 +1091,65 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, vp.cssW, vp.cssH);
 
-        for (const s of shapes) {
+        for (const s of effectiveShapes) {
           drawWhiteboardShape(ctx, s, vp);
         }
         if (previewShape) {
           drawWhiteboardShape(ctx, previewShape, vp);
         }
         ctx.restore();
+        if (!previewShape) {
+          wbPaintedSeqRef.current = wbDesiredSeqRef.current;
+        }
       },
-      [shapes]
+      [effectiveShapes]
     );
 
-    useEffect(() => {
+    const derivedPovFrame = useMemo(
+      () =>
+        povFrameProp && povFrameProp.pov === povMode
+          ? povFrameProp
+          : derivePovFrameState(round, currentTime, povMode, walkMasksRef.current[mapId] ?? null),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [povFrameProp, round, currentTime, povMode, mapId, mapImageVersion]
+    );
+
+    const annotatedKills = useMemo(() => annotateKillChains(round), [round]);
+    const effectiveFocusedPlayerId =
+      focusedPlayerId && derivedPovFrame.visiblePlayerIds.has(focusedPlayerId)
+        ? focusedPlayerId
+        : null;
+    const frameWalkMask = walkMasksRef.current[mapId] ?? null;
+
+    const liveTactics = useMemo<TacticalFrameAnalysis | null>(() => {
+      if (!tacticsOn && !territoryOn) return null;
+      return analyzeTacticalFrame(
+        povMode === 'ALL' ? derivedPovFrame.players : derivedPovFrame.visibleAlivePlayers,
+        round,
+        mapId,
+        frameWalkMask,
+        derivedPovFrame.activeSmokes,
+        povMode !== 'ALL'
+      );
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tacticsOn, territoryOn, povMode, derivedPovFrame, round, mapId, mapImageVersion]);
+
+    const liveTerritory = useMemo(() => {
+      if (!territoryOn || !frameWalkMask) return null;
+      return computeTerritoryField(
+        povMode === 'ALL' ? derivedPovFrame.players : derivedPovFrame.visibleAlivePlayers,
+        derivedPovFrame.displayAbilities,
+        frameWalkMask,
+        64
+      );
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [territoryOn, povMode, derivedPovFrame, mapId, mapImageVersion]);
+
+    const renderFrameCallback = useCallback(() => {
       const container = containerRef.current;
       const canvas = canvasRef.current;
       if (!container || !canvas) return;
-
-      const renderFrame = () => {
+      {
         const rect = container.getBoundingClientRect();
         const vp = computeMapViewport(rect.width, rect.height);
         const width = vp.cssW;
@@ -833,16 +1213,17 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
-      // v2.2 Live Walkable-Corridor Territory Control Wash (C9 Cyan vs OPP Coral vs Contested Amber)
-      if (territoryOn && walkMasksRef.current[mapId]) {
-        const playersForTerr = interpolatePlayers(round, currentTime);
-        const abilsForTerr = getActiveAbilities(round, currentTime);
-        const field = computeTerritoryField(
-          playersForTerr,
-          abilsForTerr,
-          walkMasksRef.current[mapId]!,
-          64
-        );
+      const {
+        displayAbilities,
+        activeSmokes,
+        povVis,
+        visibleAlivePlayers,
+        visibleDeadPlayers,
+      } = derivedPovFrame;
+      const walkMask = walkMasksRef.current[mapId] ?? null;
+
+      // v2.2 Live Walkable-Corridor Territory Control Wash (reuses memoized 64x64 field from render scope)
+      if (territoryOn && liveTerritory) {
         if (!territoryCanvasRef.current && typeof document !== 'undefined') {
           const c = document.createElement('canvas');
           c.width = 64;
@@ -854,8 +1235,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         if (tCanvas && tCtx) {
           const imgData = tCtx.createImageData(64, 64);
           const d = imgData.data;
-          for (let i = 0; i < field.cells.length; i++) {
-            const v = field.cells[i];
+          for (let i = 0; i < liveTerritory.cells.length; i++) {
+            const v = liveTerritory.cells[i];
             const idx = i * 4;
             if (v === 1) {
               d[idx] = 0;
@@ -917,30 +1298,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
-      // v2.3 Uncaptured Contested Ultimate Orb Resource Markers (under players)
-      for (const orb of round.orbCaptures ?? []) {
-        if (currentTime >= orb.t) continue;
-        const ox = offsetX + orb.x * size;
-        const oy = offsetY + orb.y * size;
-        const pulse = 1 + Math.sin(currentTime * 4) * 0.16;
-        ctx.save();
-        ctx.fillStyle = 'rgba(192, 132, 252, 0.25)';
-        ctx.strokeStyle = 'rgba(216, 180, 254, 0.9)';
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.arc(ox, oy, 6.5 * pulse, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#F3E8FF';
-        ctx.font = '800 7.5px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('◆', ox, oy + 0.5);
-        ctx.restore();
-      }
-
-      const normHighlight = highlightedZone?.toUpperCase().replace(/-/g, ' ');
+      const normHighlight =
+        povMode === 'ALL' ? highlightedZone?.toUpperCase().replace(/-/g, ' ') : undefined;
       for (const label of blueprint.callouts) {
         ctx.save();
         const lx = offsetX + label.x * size;
@@ -985,7 +1344,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
-      if (heatmaps) {
+      if (heatmaps && povMode === 'ALL') {
         if (activeHeatmaps.default) {
           drawHeatPoints(ctx, heatmaps.defaultFootprint, '16, 185, 129', 22, offsetX, offsetY, size);
         }
@@ -997,8 +1356,109 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         }
       }
 
-      // v1.7 Category 1 Utility Placement & 3D Aim Cast -> Inferred Landing Overlay
-      if (utilityOverlay && utilityOverlay.points.length > 0) {
+      const labelOffsets = computeAliveLabelOffsets(visibleAlivePlayers, offsetX, offsetY, size);
+      const tokenOffsets = computeAliveTokenOffsets(visibleAlivePlayers, offsetX, offsetY, size);
+      const lkpStates =
+        povMode !== 'ALL'
+          ? Array.from(povVis.byPlayerId.values()).filter(
+              (st) => st.status === 'lkp' && st.lkpX !== undefined && st.lkpY !== undefined
+            )
+          : [];
+
+      let precomputedRuler: {
+        p1: Point2D;
+        p2: Point2D;
+        line1: string;
+        line2: string;
+        box: CanvasRectObstacle;
+      } | null = null;
+      if (rulerLine) {
+        const p1 = normalizedToCanvas(rulerLine.start.x, rulerLine.start.y, vp);
+        const p2 = normalizedToCanvas(rulerLine.end.x, rulerLine.end.y, vp);
+        const est = computeRotateEstimate(
+          mapId,
+          rulerLine.start.x,
+          rulerLine.start.y,
+          rulerLine.end.x,
+          rulerLine.end.y
+        );
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const line1 = `${est.fromZone} → ${est.toZone} · ${est.meters}m`;
+        const line2 =
+          lang === 'zh'
+            ? `持刀 ${est.knifeSec}s · 步枪 ${est.rifleSec}s · 静步 ${est.walkSec}s`
+            : `Knife ${est.knifeSec}s · Rifle ${est.rifleSec}s · Walk ${est.walkSec}s`;
+        ctx.save();
+        ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+        const w1 = ctx.measureText(line1).width;
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
+        const w2 = ctx.measureText(line2).width;
+        ctx.restore();
+        const boxW = Math.max(w1, w2) + 18;
+        const boxH = 36;
+        const boxX = Math.max(8, Math.min(width - boxW - 8, midX - boxW / 2));
+        const boxY = Math.max(8, Math.min(height - boxH - 8, midY - boxH - 10));
+        precomputedRuler = { p1, p2, line1, line2, box: { x: boxX, y: boxY, w: boxW, h: boxH } };
+      }
+
+      ctx.save();
+      ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+      const tokenObstacleRects: CanvasRectObstacle[] = [
+        ...visibleAlivePlayers.flatMap((p) => {
+          const tok = tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 };
+          const lbl = labelOffsets.get(p.id) ?? { dx: 0, dy: 0 };
+          const px = offsetX + p.x * size + tok.dx;
+          const py = offsetY + p.y * size + tok.dy;
+          const lx = px + lbl.dx;
+          const ly = py + Math.max(8, size * 0.0155) + 5 + lbl.dy;
+          const nameW = Math.max(36, ctx.measureText(p.name).width + 10);
+          const baseRadius = Math.max(8, size * 0.0155);
+          const hasHeavy =
+            p.hasOperator || p.weapon === 'Operator' || p.hasOdin || p.weapon === 'Odin';
+          const focusPad =
+            p.id === effectiveFocusedPlayerId ? Math.ceil(baseRadius + 9) : Math.ceil(baseRadius + 5);
+          const heavyPad = hasHeavy ? Math.ceil(baseRadius * 1.15 + 8) : 0;
+          const haloPad = Math.max(focusPad, heavyPad);
+          return [
+            { x: px - haloPad, y: py - haloPad, w: haloPad * 2, h: haloPad * 2 },
+            { x: lx - nameW / 2, y: ly - 2, w: nameW, h: 14 },
+          ];
+        }),
+        ...lkpStates.map((st) => ({
+          x: offsetX + st.lkpX! * size - 11,
+          y: offsetY + st.lkpY! * size - 11,
+          w: 22,
+          h: 22,
+        })),
+        ...povVis.soundRings.map((sr) => ({
+          x: offsetX + sr.x * size - 14,
+          y: offsetY + sr.y * size - 14,
+          w: 28,
+          h: 28,
+        })),
+        ...(precomputedRuler ? [precomputedRuler.box] : []),
+        ...blueprint.sites.map((site) => {
+          const badgeR = Math.max(11, size * 0.022);
+          return {
+            x: offsetX + site.center.x * size - badgeR - 2,
+            y: offsetY + site.center.y * size - badgeR - 2,
+            w: (badgeR + 2) * 2,
+            h: (badgeR + 2) * 2,
+          };
+        }),
+        {
+          x: 10,
+          y: Math.max(8, height - 38),
+          w: Math.min(width * 0.48, Math.max(metersToNormalizedSpan(mapId, 20) * size + 20, 178)),
+          h: 32,
+        },
+      ];
+      ctx.restore();
+      const placedPills: CanvasRectObstacle[] = [...tokenObstacleRects];
+
+      // v1.7 Category 1 Utility Placement & 3D Aim Cast -> Inferred Landing Overlay (Broadcast ALL only)
+      if (povMode === 'ALL' && utilityOverlay && utilityOverlay.points.length > 0) {
         const catRgb: Record<string, string> = {
           placeable: '16, 185, 129',
           recon: '56, 189, 248',
@@ -1007,12 +1467,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           flash: '250, 204, 21',
           ultimate: '244, 63, 94',
           movement: '148, 163, 184',
+          unknown: '148, 163, 184',
         };
         const selectedCluster = utilityOverlay.selectedClusterId
           ? utilityOverlay.clusters.find((c) => c.id === utilityOverlay.selectedClusterId) ?? null
           : null;
         const activePoints = selectedCluster
-          ? selectedCluster.casts
+          ? selectedCluster.casts.slice(0, 120)
           : utilityOverlay.points.slice(0, 80);
 
         for (const pt of activePoints) {
@@ -1030,7 +1491,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.fill();
         }
 
-        const rayPoints = selectedCluster ? selectedCluster.casts : activePoints.slice(0, 22);
+        const rayPoints = selectedCluster
+          ? selectedCluster.casts.slice(0, 120)
+          : activePoints.slice(0, 22);
         ctx.save();
         for (const pt of rayPoints) {
           const rgb = catRgb[pt.category] ?? '16, 185, 129';
@@ -1069,47 +1532,35 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         const labeledClusters = selectedCluster
           ? [selectedCluster]
           : utilityOverlay.clusters.slice(0, 3);
-        const placedPills: Array<{ x: number; y: number; w: number; h: number }> = [];
         for (const cl of labeledClusters) {
           const mx = offsetX + cl.meanLandX * size;
           const my = offsetY + cl.meanLandY * size;
-          const tag = `${cl.playerName} · ${cl.abilityName} ${cl.roundsHit}/${cl.eligibleRounds} (${cl.roundRatePct}%)`;
-          ctx.font = '700 9.5px Inter, system-ui, sans-serif';
-          const tw = ctx.measureText(tag).width + 12;
-          const th = 17;
-          const bx = Math.max(8, Math.min(width - tw - 8, mx - tw / 2));
-          let by = Math.max(8, my - 22);
-          for (const prev of placedPills) {
-            const overlapX = bx < prev.x + prev.w + 4 && bx + tw + 4 > prev.x;
-            const overlapY = Math.abs(by - prev.y) < th + 3;
-            if (overlapX && overlapY) {
-              by = Math.max(8, prev.y - th - 4);
-            }
-          }
-          placedPills.push({ x: bx, y: by, w: tw, h: th });
-          ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
-          ctx.strokeStyle = `rgba(${catRgb[cl.category] ?? '16, 185, 129'}, 0.85)`;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.roundRect(bx, by, tw, th, 5);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#F8FAFC';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(tag, bx + 6, by + th / 2);
+          const tag = selectedCluster
+            ? `${cl.playerName} · ${cl.abilityName} ${cl.roundsHit}/${cl.eligibleRounds} (${cl.roundRatePct}%)`
+            : `${cl.abilityName} · ${cl.roundRatePct}%`;
+          drawNonOverlappingAnnotationPill(
+            ctx,
+            mx,
+            my,
+            tag,
+            `rgba(${catRgb[cl.category] ?? '16, 185, 129'}, 0.85)`,
+            width,
+            height,
+            placedPills,
+            tokenObstacleRects
+          );
         }
         ctx.restore();
       }
 
-      // v1.8 Category 1 Operator & Odin Tendency Angle Overlay
-      if (operatorOverlay && operatorOverlay.points.length > 0) {
+      // v1.8 Category 1 Operator & Odin Tendency Angle Overlay (Broadcast ALL only)
+      if (povMode === 'ALL' && operatorOverlay && operatorOverlay.points.length > 0) {
         const walkMaskOp = walkMasksRef.current[mapId] ?? null;
         const selectedOpCluster = operatorOverlay.selectedClusterId
           ? operatorOverlay.clusters.find((c) => c.id === operatorOverlay.selectedClusterId) ?? null
           : null;
         const opPts = selectedOpCluster
-          ? selectedOpCluster.samples
+          ? selectedOpCluster.samples.slice(0, 120)
           : operatorOverlay.points.slice(0, 60);
 
         ctx.save();
@@ -1155,52 +1606,41 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         const labeledOpClusters = selectedOpCluster
           ? [selectedOpCluster]
           : operatorOverlay.clusters.slice(0, 3);
-        const placedOpPills: Array<{ x: number; y: number; w: number; h: number }> = [];
         for (const cl of labeledOpClusters) {
           const mx = offsetX + cl.meanX * size;
           const my = offsetY + cl.meanY * size;
           const isAgg = cl.stance === 'aggressive';
-          const tag = `${cl.playerName} · ${cl.weapon === 'Operator' ? 'OP' : 'ODIN'} · ${cl.zone} (0-20s: ${cl.earlyPct0to20}%)`;
-          ctx.font = '700 9.5px Inter, system-ui, sans-serif';
-          const tw = ctx.measureText(tag).width + 12;
-          const th = 17;
-          const bx = Math.max(8, Math.min(width - tw - 8, mx - tw / 2));
-          let by = Math.max(8, my - 24);
-          for (const prev of placedOpPills) {
-            const overlapX = bx < prev.x + prev.w + 4 && bx + tw + 4 > prev.x;
-            const overlapY = Math.abs(by - prev.y) < th + 3;
-            if (overlapX && overlapY) {
-              by = Math.max(8, prev.y - th - 4);
-            }
-          }
-          placedOpPills.push({ x: bx, y: by, w: tw, h: th });
-          ctx.fillStyle = 'rgba(9, 13, 22, 0.94)';
-          ctx.strokeStyle = isAgg ? 'rgba(255, 70, 85, 0.9)' : 'rgba(251, 191, 36, 0.9)';
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.roundRect(bx, by, tw, th, 5);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#F8FAFC';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(tag, bx + 6, by + th / 2);
+          const tag = selectedOpCluster
+            ? `${cl.playerName} · ${cl.weapon === 'Operator' ? 'OP' : 'ODIN'} · ${cl.zone} (0-20s: ${cl.earlyPct0to20}%)`
+            : `${cl.playerName} ${cl.weapon === 'Operator' ? 'OP' : 'ODIN'} · ${cl.zone} ${cl.roundRatePct}%`;
+          drawNonOverlappingAnnotationPill(
+            ctx,
+            mx,
+            my,
+            tag,
+            isAgg ? 'rgba(255, 70, 85, 0.9)' : 'rgba(251, 191, 36, 0.9)',
+            width,
+            height,
+            placedPills,
+            tokenObstacleRects
+          );
         }
         ctx.restore();
       }
 
-      const activeAbilities = getActiveAbilities(round, currentTime);
       const smokeCenters: { x: number; y: number; dy: number }[] = [];
 
-      for (const { event: ab, remaining, progress } of activeAbilities) {
+      for (const { event: ab, remaining, progress, onsetObserved } of displayAbilities) {
+        if (ab.unlocated) continue;
         const ax = offsetX + ab.x * size;
         const ay = offsetY + ab.y * size;
         const r = Math.max(10, ab.radius * size);
         const teamColor = ab.team === 'C9' ? '#00AEEF' : '#FF4655';
+        const blindAge = povMode !== 'ALL' && ab.team !== povMode && onsetObserved !== true;
 
         ctx.save();
         if (ab.type === 'smoke') {
-          const scale = progress < 0.08 ? 0.5 + (progress / 0.08) * 0.5 : 1;
+          const scale = !blindAge && progress < 0.08 ? 0.5 + (progress / 0.08) * 0.5 : 1;
           const smokeR = r * scale;
           ctx.fillStyle =
             ab.team === 'C9' ? 'rgba(0, 174, 239, 0.16)' : 'rgba(168, 85, 247, 0.22)';
@@ -1216,26 +1656,28 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             ay,
             smokeR,
             -Math.PI / 2,
-            -Math.PI / 2 + Math.PI * 2 * (1 - progress)
+            blindAge ? -Math.PI / 2 + Math.PI * 2 : -Math.PI / 2 + Math.PI * 2 * (1 - progress)
           );
           ctx.stroke();
 
-          let badgeOffsetY = 0;
-          for (const prev of smokeCenters) {
-            if (Math.hypot(prev.x - ax, prev.y - ay) < 34) {
-              badgeOffsetY = prev.dy <= 0 ? 11 : -11;
+          if (smokeCenters.length < 24) {
+            let badgeOffsetY = 0;
+            for (const prev of smokeCenters) {
+              if (Math.hypot(prev.x - ax, prev.y - ay) < 34) {
+                badgeOffsetY = prev.dy <= 0 ? 11 : -11;
+              }
             }
-          }
-          smokeCenters.push({ x: ax, y: ay, dy: badgeOffsetY });
+            smokeCenters.push({ x: ax, y: ay, dy: badgeOffsetY });
 
-          ctx.fillStyle = '#E2E8F0';
-          ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(`${remaining.toFixed(1)}s`, ax, ay + badgeOffsetY);
+            ctx.fillStyle = '#E2E8F0';
+            ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(blindAge ? 'SMOKE' : `${remaining.toFixed(1)}s`, ax, ay + badgeOffsetY);
+          }
         } else if (ab.type === 'flash') {
-          const pulse = 1 + progress * 0.65;
-          const alpha = Math.max(0, 1 - progress);
+          const pulse = blindAge ? 1 : 1 + progress * 0.65;
+          const alpha = blindAge ? 0.72 : Math.max(0, 1 - progress);
           ctx.strokeStyle = `rgba(250, 204, 21, ${alpha})`;
           ctx.fillStyle = `rgba(250, 204, 21, ${alpha * 0.28})`;
           ctx.lineWidth = 2;
@@ -1244,7 +1686,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.fill();
           ctx.stroke();
         } else if (ab.type === 'recon') {
-          const scanR = r * (0.35 + ((progress * 2) % 1) * 0.65);
+          const scanR = blindAge ? r * 0.65 : r * (0.35 + ((progress * 2) % 1) * 0.65);
           ctx.strokeStyle = teamColor;
           ctx.fillStyle =
             ab.team === 'C9' ? 'rgba(0, 174, 239, 0.08)' : 'rgba(255, 70, 85, 0.08)';
@@ -1267,47 +1709,102 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.arc(ax, ay, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-        } else if (ab.type === 'wall' && ab.endX !== undefined && ab.endY !== undefined) {
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          ctx.moveTo(ax, ay);
-          ctx.lineTo(offsetX + ab.endX * size, offsetY + ab.endY * size);
-          ctx.stroke();
+        } else if (ab.type === 'wall') {
+          if (ab.endX !== undefined && ab.endY !== undefined) {
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(offsetX + ab.endX * size, offsetY + ab.endY * size);
+            ctx.stroke();
+          } else {
+            // Real feeds without wall endpoints still render an anchor barricade reticle
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(ax - 7, ay - 3, 14, 6, 2);
+            ctx.fill();
+            ctx.stroke();
+          }
         }
         ctx.restore();
       }
 
       const planted = round.spikeEvents.find((s) => s.type === 'planted' && s.t <= currentTime);
       const defused = round.spikeEvents.find((s) => s.type === 'defused' && s.t <= currentTime);
+      const detonated = round.spikeEvents.find((s) => s.type === 'detonated' && s.t <= currentTime);
       if (planted) {
-        const sx = offsetX + planted.x * size;
-        const sy = offsetY + planted.y * size;
-        const pulse = 1 + Math.sin(currentTime * 6) * 0.22;
+        const spikeSpotKnown = povMode === 'ALL' || derivedPovFrame.plantedPointKnown;
+        const siteCenter =
+          blueprint.sites.find((bs) => bs.site === planted.site)?.center ?? { x: 0.5, y: 0.5 };
+        const dispNormX = spikeSpotKnown ? planted.x : siteCenter.x;
+        const dispNormY = spikeSpotKnown ? planted.y : siteCenter.y;
+        const sx = offsetX + dispNormX * size;
+        const sy = offsetY + dispNormY * size;
+        const settledSpike = Boolean(defused || detonated);
+        const pulse = settledSpike ? 1 : 1 + Math.sin(currentTime * 6) * 0.22;
 
         ctx.save();
-        ctx.strokeStyle = defused ? '#10B981' : '#F59E0B';
-        ctx.fillStyle = defused ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sx, sy, 10 * pulse, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        if (spikeSpotKnown) {
+          ctx.strokeStyle = defused ? '#10B981' : detonated ? '#EF4444' : '#F59E0B';
+          ctx.fillStyle = defused
+            ? 'rgba(16, 185, 129, 0.22)'
+            : detonated
+              ? 'rgba(239, 68, 68, 0.28)'
+              : 'rgba(245, 158, 11, 0.22)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 10 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
 
-        ctx.fillStyle = defused ? '#10B981' : '#FBBF24';
-        ctx.font = '700 9px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        // Place below Spike ring near top of map (e.g. A-Site) so it never touches the phase banner
-        const spikeLabelY = planted.y < 0.24 ? sy + 20 : sy - 15;
-        ctx.fillText(defused ? 'DEFUSED' : `SPIKE ${planted.site}`, sx, spikeLabelY);
+          ctx.fillStyle = defused ? '#10B981' : detonated ? '#FCA5A5' : '#FBBF24';
+          ctx.font = '700 9px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          // Place below Spike ring near top of map (e.g. A-Site) so it never touches the phase banner
+          const spikeLabelY = dispNormY < 0.24 ? sy + 20 : sy - 15;
+          ctx.fillText(
+            defused ? 'DEFUSED' : detonated ? 'DETONATED' : `SPIKE ${planted.site}`,
+            sx,
+            spikeLabelY
+          );
+        } else {
+          // Exact Spike corner unspotted in Fog: highlight planted site perimeter without leaking sub-site coordinates
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(22, size * 0.044) * (1 + (pulse - 1) * 0.35), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#FBBF24';
+          ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          const spikeLabelY = dispNormY < 0.24 ? sy + 26 : sy - 24;
+          ctx.fillText(
+            defused
+              ? `DEFUSED ${planted.site}`
+              : detonated
+                ? `DETONATED ${planted.site}`
+                : `PLANTED ${planted.site}`,
+            sx,
+            spikeLabelY
+          );
+        }
         ctx.restore();
       }
 
-      const annotatedKills = annotateKillChains(round);
-      for (const ak of annotatedKills) {
+      for (let akIdx = 0; akIdx < annotatedKills.length; akIdx++) {
+        const ak = annotatedKills[akIdx];
         const kill = ak.kill;
         const dt = currentTime - kill.t;
         if (dt < 0 || dt > 4.5) continue;
+        const killerKnown =
+          povMode === 'ALL' || derivedPovFrame.observableKillIndices.has(akIdx);
+        const victimKnown =
+          povMode === 'ALL' || derivedPovFrame.observableVictimIndices.has(akIdx);
+        if (!killerKnown && !victimKnown) continue;
         const alpha = Math.max(0, 1 - dt / 4.5);
         const kx = offsetX + kill.kx * size;
         const ky = offsetY + kill.ky * size;
@@ -1315,137 +1812,143 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         const vy = offsetY + kill.vy * size;
 
         ctx.save();
-        ctx.strokeStyle =
-          kill.killerTeam === 'C9'
-            ? `rgba(0, 174, 239, ${alpha * 0.9})`
-            : `rgba(255, 70, 85, ${alpha * 0.9})`;
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(kx, ky);
-        ctx.lineTo(vx, vy);
-        ctx.stroke();
+        if (killerKnown && victimKnown) {
+          ctx.strokeStyle =
+            kill.killerTeam === 'C9'
+              ? `rgba(0, 174, 239, ${alpha * 0.9})`
+              : `rgba(255, 70, 85, ${alpha * 0.9})`;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(kx, ky);
+          ctx.lineTo(vx, vy);
+          ctx.stroke();
+        }
 
-        ctx.setLineDash([]);
-        ctx.fillStyle =
-          kill.killerTeam === 'C9'
-            ? `rgba(0, 174, 239, ${alpha})`
-            : `rgba(255, 70, 85, ${alpha})`;
-        ctx.beginPath();
-        ctx.arc(vx, vy, 3.8, 0, Math.PI * 2);
-        ctx.fill();
+        if (victimKnown) {
+          ctx.setLineDash([]);
+          ctx.fillStyle =
+            kill.killerTeam === 'C9'
+              ? `rgba(0, 174, 239, ${alpha})`
+              : `rgba(255, 70, 85, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(vx, vy, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (killerKnown) {
+          ctx.fillStyle =
+            kill.killerTeam === 'C9'
+              ? `rgba(0, 174, 239, ${alpha * 0.9})`
+              : `rgba(255, 70, 85, ${alpha * 0.9})`;
+          ctx.beginPath();
+          ctx.arc(kx, ky, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // v3.0 Broadcast Muzzle Tracer Bolt + Elimination Shockwave Ring (0..1.4s)
+        // v3.0 Broadcast Muzzle Tracer Bolt (when both endpoints are observed) + Victim Shockwave (when victim observed)
         if (dt <= 1.4) {
           const fxFade = Math.max(0, 1 - dt / 1.4);
-          const boltProg = Math.min(1, dt / 0.24);
-          const bx = kx + (vx - kx) * boltProg;
-          const by = ky + (vy - ky) * boltProg;
           const isBigKill = kill.firstBlood || kill.headshot || kill.weapon === 'Operator';
 
-          // Bright white-cored muzzle tracer beam
           ctx.save();
-          ctx.strokeStyle = isBigKill
-            ? `rgba(250, 204, 21, ${fxFade * 0.95})`
-            : kill.killerTeam === 'C9'
-              ? `rgba(56, 189, 248, ${fxFade * 0.95})`
-              : `rgba(251, 113, 133, ${fxFade * 0.95})`;
-          ctx.lineWidth = isBigKill ? 3.2 : 2.4;
-          ctx.shadowColor = isBigKill ? '#FACC15' : kill.killerTeam === 'C9' ? '#00AEEF' : '#FF4655';
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.moveTo(kx, ky);
-          ctx.lineTo(bx, by);
-          ctx.stroke();
-
-          ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.9})`;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.moveTo(kx, ky);
-          ctx.lineTo(bx, by);
-          ctx.stroke();
-
-          // Expanding elimination shockwave burst at victim
-          const burstR = 6 + (dt / 1.4) * (isBigKill ? 30 : 22);
-          ctx.strokeStyle = isBigKill
-            ? `rgba(250, 204, 21, ${fxFade * 0.9})`
-            : `rgba(255, 70, 85, ${fxFade * 0.85})`;
-          ctx.lineWidth = isBigKill ? 2.2 : 1.6;
-          ctx.beginPath();
-          ctx.arc(vx, vy, burstR, 0, Math.PI * 2);
-          ctx.stroke();
-
-          if (isBigKill) {
-            ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.65})`;
-            ctx.lineWidth = 1.2;
+          if (killerKnown && victimKnown) {
+            const boltProg = Math.min(1, dt / 0.24);
+            const bx = kx + (vx - kx) * boltProg;
+            const by = ky + (vy - ky) * boltProg;
+            ctx.strokeStyle = isBigKill
+              ? `rgba(250, 204, 21, ${fxFade * 0.95})`
+              : kill.killerTeam === 'C9'
+                ? `rgba(56, 189, 248, ${fxFade * 0.95})`
+                : `rgba(251, 113, 133, ${fxFade * 0.95})`;
+            ctx.lineWidth = isBigKill ? 3.2 : 2.4;
+            ctx.shadowColor = isBigKill ? '#FACC15' : kill.killerTeam === 'C9' ? '#00AEEF' : '#FF4655';
+            ctx.shadowBlur = 10;
             ctx.beginPath();
-            ctx.arc(vx, vy, burstR * 0.55, 0, Math.PI * 2);
+            ctx.moveTo(kx, ky);
+            ctx.lineTo(bx, by);
             ctx.stroke();
+
+            ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.9})`;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(kx, ky);
+            ctx.lineTo(bx, by);
+            ctx.stroke();
+          }
+
+          if (victimKnown) {
+            // Expanding elimination shockwave burst at victim
+            const burstR = 6 + (dt / 1.4) * (isBigKill ? 30 : 22);
+            ctx.strokeStyle = isBigKill
+              ? `rgba(250, 204, 21, ${fxFade * 0.9})`
+              : `rgba(255, 70, 85, ${fxFade * 0.85})`;
+            ctx.lineWidth = isBigKill ? 2.2 : 1.6;
+            ctx.beginPath();
+            ctx.arc(vx, vy, burstR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            if (isBigKill) {
+              ctx.strokeStyle = `rgba(255, 255, 255, ${fxFade * 0.65})`;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.arc(vx, vy, burstR * 0.55, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
           ctx.restore();
         }
 
-        // Midpoint duel telemetry pill: distance in meters + TRADED / UNTRADED
-        if (tacticsOn && Math.hypot(vx - kx, vy - ky) > 18) {
+        // Midpoint duel telemetry pill (only when both endpoints observed in current POV, without future trade leakage)
+        if (tacticsOn && killerKnown && victimKnown && Math.hypot(vx - kx, vy - ky) > 18) {
           const mx = (kx + vx) / 2;
           const my = (ky + vy) / 2;
           const distStr = kill.distanceMeters ? `${kill.distanceMeters}m · ` : '';
-          const tradeStr =
-            ak.tradeStatus === 'traded'
-              ? `TRADED +${ak.tradedInSec}s`
+          const tradeOccurredNow =
+            ak.tradeStatus === 'traded' &&
+            ak.refragTimeSec !== undefined &&
+            currentTime >= ak.refragTimeSec;
+          const tradeStr = tradeOccurredNow
+            ? `TRADED +${ak.tradedInSec}s`
+            : dt < 4.0
+              ? 'ELIM'
               : 'UNTRADED';
           const pillText = `${distStr}${tradeStr}`;
           ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
           const tw = ctx.measureText(pillText).width + 8;
-          ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.9})`;
-          ctx.strokeStyle =
-            ak.tradeStatus === 'traded'
+          const box: CanvasRectObstacle = { x: mx - tw / 2, y: my - 7, w: tw, h: 14 };
+          const overlaps = placedPills.some(
+            (b) =>
+              box.x < b.x + b.w + 3 &&
+              box.x + box.w + 3 > b.x &&
+              box.y < b.y + b.h + 2 &&
+              box.y + box.h + 2 > b.y
+          );
+          if (!overlaps && box.x >= 6 && box.x + box.w <= width - 6 && box.y >= 6 && box.y + box.h <= height - 28) {
+            placedPills.push(box);
+            ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.9})`;
+            ctx.strokeStyle = tradeOccurredNow
               ? `rgba(16, 185, 129, ${alpha * 0.85})`
-              : `rgba(245, 158, 11, ${alpha * 0.85})`;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(mx - tw / 2, my - 7, tw, 14, 4);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle =
-            ak.tradeStatus === 'traded'
+              : dt < 4.0
+                ? `rgba(148, 163, 184, ${alpha * 0.85})`
+                : `rgba(245, 158, 11, ${alpha * 0.85})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(box.x, box.y, box.w, box.h, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = tradeOccurredNow
               ? `rgba(52, 211, 153, ${alpha})`
-              : `rgba(251, 191, 36, ${alpha})`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(pillText, mx, my);
+              : dt < 4.0
+                ? `rgba(226, 232, 240, ${alpha})`
+                : `rgba(251, 191, 36, ${alpha})`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pillText, mx, my);
+          }
         }
         ctx.restore();
       }
 
-      const players = interpolatePlayers(round, currentTime);
-      const deadPlayers = players.filter((p) => !p.alive);
-      const alivePlayers = players.filter((p) => p.alive);
-      const walkMask = walkMasksRef.current[mapId] ?? null;
-      const activeSmokes: SmokeOccluder[] = activeAbilities
-        .filter((a) => a.event.type === 'smoke')
-        .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
-
-      // v2.1 Coach Fog-of-War POV visibility computation
-      const povVis = computePovVisibility(
-        players,
-        round,
-        currentTime,
-        povMode,
-        walkMask,
-        activeSmokes
-      );
-      const visibleAlivePlayers =
-        povMode === 'ALL'
-          ? alivePlayers
-          : alivePlayers.filter(
-              (p) =>
-                p.team === povMode || povVis.byPlayerId.get(p.id)?.status === 'spotted'
-            );
-      const labelOffsets = computeAliveLabelOffsets(visibleAlivePlayers, offsetX, offsetY, size);
-      const tokenOffsets = computeAliveTokenOffsets(visibleAlivePlayers, offsetX, offsetY, size);
-
-      // Subtle atmospheric Fog-of-War veil when inspecting a single team's real POV
+      // Subtle atmospheric Fog-of-War veil + acoustic ripples when inspecting a team's Fog POV
       if (povMode !== 'ALL') {
         ctx.save();
         ctx.fillStyle = 'rgba(4, 7, 15, 0.34)';
@@ -1466,16 +1969,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
-      // v2.0 Tactical Structure Layer: Crossfires (犄角), Trade Pairs (补枪组) & Lurker/Anchor Halos
-      // In Fog-of-War POV, strictly restrict tactical overlays to visibleAlivePlayers so Fog never leaks!
-      if (tacticsOn) {
-        const tact = analyzeTacticalFrame(
-          povMode === 'ALL' ? players : visibleAlivePlayers,
-          round,
-          mapId,
-          walkMask,
-          activeSmokes
-        );
+      // v2.0 Tactical Structure Layer: Crossfires, Trade Pairs & Lurker/Anchor Halos
+      if (tacticsOn && liveTactics) {
+        const tact = liveTactics;
 
         // 1. Subtle Trade-Pair spacing tether (<12.5m refrag duos)
         ctx.save();
@@ -1561,35 +2057,88 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 : 'ANCHOR';
           ctx.font = '800 8px Inter, system-ui, sans-serif';
           const tw = ctx.measureText(badge).width + 8;
-          const pillY = Math.max(8, uy - 27);
-          ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
-          ctx.strokeStyle = ringColor;
-          ctx.lineWidth = 0.9;
-          ctx.beginPath();
-          ctx.roundRect(ux - tw / 2, pillY, tw, 13, 3);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = u.roleKind === 'lurk' ? '#E9D5FF' : '#FDE68A';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(badge, ux, pillY + 6.5);
+          const candOffsets = [
+            { dx: 0, dy: -27 },
+            { dx: 0, dy: 24 },
+            { dx: tw / 2 + 16, dy: -6 },
+            { dx: -(tw / 2 + 16), dy: -6 },
+            { dx: 0, dy: -41 },
+          ];
+          let chosenBox: CanvasRectObstacle | null = null;
+          for (const off of candOffsets) {
+            const pillX = Math.max(6, Math.min(width - tw - 6, ux + off.dx - tw / 2));
+            const pillY = Math.max(8, Math.min(height - 42, uy + off.dy));
+            const box: CanvasRectObstacle = { x: pillX, y: pillY, w: tw, h: 13 };
+            const overlaps = placedPills.some(
+              (b) =>
+                box.x < b.x + b.w + 3 &&
+                box.x + box.w + 3 > b.x &&
+                box.y < b.y + b.h + 2 &&
+                box.y + box.h + 2 > b.y
+            );
+            if (!overlaps) {
+              chosenBox = box;
+              break;
+            }
+          }
+          if (chosenBox) {
+            placedPills.push(chosenBox);
+            ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+            ctx.strokeStyle = ringColor;
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.roundRect(chosenBox.x, chosenBox.y, chosenBox.w, chosenBox.h, 3);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = u.roleKind === 'lurk' ? '#E9D5FF' : '#FDE68A';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badge, chosenBox.x + chosenBox.w / 2, chosenBox.y + 6.5);
+          }
         }
         ctx.restore();
       }
 
-      for (const p of deadPlayers) {
-        const fState = !focusedPlayerId ? 'none' : p.id === focusedPlayerId ? 'focused' : 'dimmed';
-        drawPlayer(ctx, p, round, currentTime, offsetX, offsetY, size, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, null, [], fState);
+      for (const p of visibleDeadPlayers) {
+        const fState = !effectiveFocusedPlayerId
+          ? 'none'
+          : p.id === effectiveFocusedPlayerId
+            ? 'focused'
+            : 'dimmed';
+        drawPlayer(
+          ctx,
+          p,
+          round,
+          currentTime,
+          offsetX,
+          offsetY,
+          size,
+          { dx: 0, dy: 0 },
+          { dx: 0, dy: 0 },
+          null,
+          [],
+          fState,
+          povMode,
+          true
+        );
       }
       // Draw non-focused alive players first, then focused player on top
-      const orderedAlive = focusedPlayerId
+      const orderedAlive = effectiveFocusedPlayerId
         ? [
-            ...visibleAlivePlayers.filter((p) => p.id !== focusedPlayerId),
-            ...visibleAlivePlayers.filter((p) => p.id === focusedPlayerId),
+            ...visibleAlivePlayers.filter((p) => p.id !== effectiveFocusedPlayerId),
+            ...visibleAlivePlayers.filter((p) => p.id === effectiveFocusedPlayerId),
           ]
         : visibleAlivePlayers;
       for (const p of orderedAlive) {
-        const fState = !focusedPlayerId ? 'none' : p.id === focusedPlayerId ? 'focused' : 'dimmed';
+        const fState = !effectiveFocusedPlayerId
+          ? 'none'
+          : p.id === effectiveFocusedPlayerId
+            ? 'focused'
+            : 'dimmed';
+        const isInspectable =
+          povMode === 'ALL' ||
+          p.team === povMode ||
+          derivedPovFrame.inspectablePlayerIds.has(p.id);
         drawPlayer(
           ctx,
           p,
@@ -1602,22 +2151,50 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 },
           walkMask,
           activeSmokes,
-          fState
+          fState,
+          povMode,
+          isInspectable
         );
       }
 
-      // Draw ghostly Last-Known-Position (LKP ?) markers for enemies hidden in Fog of War
-      if (povMode !== 'ALL') {
+      // Draw anonymized quantized acoustic ripples for audible sprinting enemies hidden in Fog
+      if (povMode !== 'ALL' && povVis.soundRings.length > 0) {
         ctx.save();
-        for (const state of povVis.byPlayerId.values()) {
-          if (state.status !== 'lkp' || state.lkpX === undefined || state.lkpY === undefined) {
-            continue;
-          }
-          const gx = offsetX + state.lkpX * size;
-          const gy = offsetY + state.lkpY * size;
-          const enemyColor = povMode === 'C9' ? 'rgba(255, 70, 85, 0.6)' : 'rgba(0, 174, 239, 0.6)';
+        for (const sr of povVis.soundRings) {
+          const rx = offsetX + sr.x * size;
+          const ry = offsetY + sr.y * size;
+          const pulse = 1 + (Math.sin(currentTime * 8) * 0.14 + 0.14);
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(rx, ry, 10 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
 
-          ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.36)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(rx, ry, 16 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(251, 146, 60, 0.9)';
+          ctx.beginPath();
+          ctx.arc(rx, ry, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw ghostly Last-Known-Position (LKP ?) markers for enemies hidden in Fog of War
+      if (povMode !== 'ALL' && lkpStates.length > 0) {
+        ctx.save();
+        for (const state of lkpStates) {
+          const gx = offsetX + state.lkpX! * size;
+          const gy = offsetY + state.lkpY! * size;
+          const enemyColor = povMode === 'C9' ? 'rgba(255, 70, 85, 0.65)' : 'rgba(0, 174, 239, 0.65)';
+
+          ctx.fillStyle = 'rgba(7, 11, 19, 0.8)';
           ctx.strokeStyle = enemyColor;
           ctx.lineWidth = 1.4;
           ctx.setLineDash([3, 2]);
@@ -1633,38 +2210,98 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.textBaseline = 'middle';
           ctx.fillText('?', gx, gy + 0.5);
 
-          ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
           ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
-          ctx.fillText(`LKP ${state.playerName} (${state.lkpAgeSec}s)`, gx, gy + 15);
+          const lh = 12;
+          const offsetsY = [0, 14, -32, 28, -46, 42];
+          let chosenBox: { label: string; lx: number; ly: number; lw: number } | null = null;
+          for (const candidateTxt of [
+            `${state.playerName} ${state.lkpAgeSec}s`,
+            `${state.playerName.slice(0, 6)} ${state.lkpAgeSec}s`,
+          ]) {
+            const lw = ctx.measureText(candidateTxt).width + 6;
+            if (lw > width - 16) continue;
+            const lx = Math.max(lw / 2 + 6, Math.min(width - lw / 2 - 6, gx));
+            for (const dy of offsetsY) {
+              const candY = gy + 17 + dy;
+              if (candY - lh / 2 < 6 || candY + lh / 2 > height - 28) continue;
+              const box = { x: lx - lw / 2, y: candY - lh / 2, w: lw, h: lh };
+              const collides = placedPills.some(
+                (p) => box.x < p.x + p.w + 3 && box.x + box.w + 3 > p.x && box.y < p.y + p.h + 2 && box.y + box.h + 2 > p.y
+              );
+              if (!collides) {
+                chosenBox = { label: candidateTxt, lx, ly: candY, lw };
+                break;
+              }
+            }
+            if (chosenBox) break;
+          }
+          if (chosenBox) {
+            placedPills.push({
+              x: chosenBox.lx - chosenBox.lw / 2,
+              y: chosenBox.ly - lh / 2,
+              w: chosenBox.lw,
+              h: lh,
+            });
+            ctx.fillStyle = 'rgba(7, 11, 19, 0.82)';
+            ctx.beginPath();
+            ctx.roundRect(chosenBox.lx - chosenBox.lw / 2, chosenBox.ly - lh / 2, chosenBox.lw, lh, 3);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(203, 213, 225, 0.88)';
+            ctx.fillText(chosenBox.label, chosenBox.lx, chosenBox.ly + 0.5);
+          }
         }
         ctx.restore();
       }
 
-      // Foreground +1 ULT orb capture pings (always above player tokens so never occluded)
-      for (const orb of round.orbCaptures ?? []) {
+      // Foreground +1 ULT orb capture pings (POV-gated & collision-checked)
+      (round.orbCaptures ?? []).forEach((orb, orbIdx) => {
         const dt = currentTime - orb.t;
-        if (dt < 0 || dt > 4.5) continue;
+        if (dt < 0 || dt > 4.5) return;
+        const orbObservable =
+          povMode === 'ALL' ||
+          orb.team === povMode ||
+          derivedPovFrame.observableOrbIndices.has(orbIdx);
+        if (!orbObservable) return;
+        const orbCasterKnown =
+          povMode === 'ALL' ||
+          orb.team === povMode ||
+          derivedPovFrame.casterObservedOrbIndices.has(orbIdx);
         const alpha = Math.max(0.3, 1 - dt / 4.5);
         const ox = offsetX + orb.x * size;
         const oy = offsetY + orb.y * size;
-        const txt = `◆ +1 ULT · ${orb.playerName}`;
+        const txt = orbCasterKnown ? `◆ +1 ULT · ${orb.playerName}` : '◆ +1 ULT';
         ctx.save();
         ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
         const tw = ctx.measureText(txt).width + 10;
-        const py = Math.max(10, oy - 26);
-        ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.94})`;
-        ctx.strokeStyle = `rgba(216, 180, 254, ${alpha * 0.9})`;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.roundRect(ox - tw / 2, py, tw, 15, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = `rgba(243, 232, 255, ${alpha})`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, ox, py + 7.5);
+        if (tw > width - 16) {
+          ctx.restore();
+          return;
+        }
+        const box: CanvasRectObstacle = {
+          x: Math.max(8, Math.min(width - tw - 8, ox - tw / 2)),
+          y: Math.max(10, Math.min(height - 43, oy - 26)),
+          w: tw,
+          h: 15,
+        };
+        const overlaps = placedPills.some(
+          (b) => box.x < b.x + b.w + 3 && box.x + box.w + 3 > b.x && box.y < b.y + b.h + 2 && box.y + box.h + 2 > b.y
+        );
+        if (!overlaps) {
+          placedPills.push(box);
+          ctx.fillStyle = `rgba(9, 13, 22, ${alpha * 0.94})`;
+          ctx.strokeStyle = `rgba(216, 180, 254, ${alpha * 0.9})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.roundRect(box.x, box.y, box.w, box.h, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = `rgba(243, 232, 255, ${alpha})`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(txt, box.x + box.w / 2, box.y + 7.5);
+        }
         ctx.restore();
-      }
+      });
 
       // Permanent architectural 20m Scale Bar (bottom-left of canvas)
       const barPx = metersToNormalizedSpan(mapId, 20) * size;
@@ -1695,17 +2332,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         ctx.restore();
       }
 
-      // Interactive Distance & Rotate-Time Ruler overlay
-      if (rulerLine) {
-        const p1 = normalizedToCanvas(rulerLine.start.x, rulerLine.start.y, vp);
-        const p2 = normalizedToCanvas(rulerLine.end.x, rulerLine.end.y, vp);
-        const est = computeRotateEstimate(
-          mapId,
-          rulerLine.start.x,
-          rulerLine.start.y,
-          rulerLine.end.x,
-          rulerLine.end.y
-        );
+      // Interactive Distance & Rotate-Time Ruler overlay (layout already reserved in placedPills)
+      if (precomputedRuler) {
+        const { p1, p2, line1, line2, box } = precomputedRuler;
+        const { x: boxX, y: boxY, w: boxW, h: boxH } = box;
 
         ctx.save();
         ctx.strokeStyle = '#38BDF8';
@@ -1726,23 +2356,6 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           ctx.fill();
           ctx.stroke();
         }
-
-        const midX = (p1.x + p2.x) / 2;
-        const midY = (p1.y + p2.y) / 2;
-        const line1 = `${est.fromZone} → ${est.toZone} · ${est.meters}m`;
-        const line2 =
-          lang === 'zh'
-            ? `持刀 ${est.knifeSec}s · 步枪 ${est.rifleSec}s · 静步 ${est.walkSec}s`
-            : `Knife ${est.knifeSec}s · Rifle ${est.rifleSec}s · Walk ${est.walkSec}s`;
-
-        ctx.font = '700 10.5px Inter, system-ui, sans-serif';
-        const w1 = ctx.measureText(line1).width;
-        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
-        const w2 = ctx.measureText(line2).width;
-        const boxW = Math.max(w1, w2) + 18;
-        const boxH = 36;
-        const boxX = Math.max(8, Math.min(width - boxW - 8, midX - boxW / 2));
-        const boxY = Math.max(8, Math.min(height - boxH - 8, midY - boxH - 10));
 
         ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
@@ -1765,22 +2378,65 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       }
 
       ctx.restore();
-    };
+      paintedRenderSeqRef.current = desiredRenderSeqRef.current;
+      }
+    }, [
+      mapId,
+      mapImageVersion,
+      round,
+      currentTime,
+      derivedPovFrame,
+      annotatedKills,
+      liveTactics,
+      liveTerritory,
+      activeHeatmaps,
+      heatmaps,
+      utilityOverlay,
+      operatorOverlay,
+      highlightedZone,
+      effectiveFocusedPlayerId,
+      rulerLine,
+      tacticsOn,
+      territoryOn,
+      povMode,
+      lang,
+    ]);
 
-    renderFrame();
-    renderWhiteboard();
+    const renderFrameRef = useRef(renderFrameCallback);
+    renderFrameRef.current = renderFrameCallback;
+    const renderWhiteboardRef = useRef(renderWhiteboard);
+    renderWhiteboardRef.current = renderWhiteboard;
 
-    const observer = new ResizeObserver(() => {
-      renderFrame();
+    const prevRenderFrameCbRef = useRef(renderFrameCallback);
+    if (prevRenderFrameCbRef.current !== renderFrameCallback) {
+      prevRenderFrameCbRef.current = renderFrameCallback;
+      desiredRenderSeqRef.current += 1;
+    }
+    const prevRenderWbCbRef = useRef(renderWhiteboard);
+    if (prevRenderWbCbRef.current !== renderWhiteboard) {
+      prevRenderWbCbRef.current = renderWhiteboard;
+      wbDesiredSeqRef.current += 1;
+    }
+
+    useEffect(() => {
+      renderFrameRef.current();
+    }, [renderFrameCallback]);
+
+    useEffect(() => {
       renderWhiteboard();
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [mapId, mapImageVersion, round, currentTime, activeHeatmaps, heatmaps, utilityOverlay, operatorOverlay, highlightedZone, focusedPlayerId, rulerLine, tacticsOn, territoryOn, povMode, lang, renderWhiteboard]);
+    }, [renderWhiteboard]);
 
-  useEffect(() => {
-    renderWhiteboard();
-  }, [shapes, renderWhiteboard]);
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        setCanvasLayoutVersion((v) => v + 1);
+        renderFrameRef.current();
+        renderWhiteboardRef.current();
+      });
+      observer.observe(container);
+      return () => observer.disconnect();
+    }, []);
 
   const getNormalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point2D => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1789,7 +2445,11 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+      return;
+    }
     if (rulerOn) {
+      activePointerIdRef.current = e.pointerId;
       e.currentTarget.setPointerCapture(e.pointerId);
       const pt = getNormalizedPoint(e);
       rulerDraggingRef.current = true;
@@ -1797,6 +2457,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       return;
     }
     if (!whiteboardOn) return;
+    activePointerIdRef.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getNormalizedPoint(e);
     activeShapeRef.current = {
@@ -1808,6 +2469,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointerIdRef.current !== e.pointerId) return;
     if (rulerOn && rulerDraggingRef.current) {
       const pt = getNormalizedPoint(e);
       setRulerLine((prev) => (prev ? { ...prev, end: pt } : { start: pt, end: pt }));
@@ -1828,7 +2490,9 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     renderWhiteboard(cur);
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointerIdRef.current !== e.pointerId) return;
+    activePointerIdRef.current = null;
     if (rulerOn && rulerDraggingRef.current) {
       rulerDraggingRef.current = false;
       return;
@@ -1841,10 +2505,34 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     }
   };
 
+  const handlePointerCancel = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    rulerDraggingRef.current = false;
+    if (activeShapeRef.current) {
+      activeShapeRef.current = null;
+      renderWhiteboard(null);
+    }
+  };
+
   const handleUndo = () => setShapes((prev) => prev.slice(0, -1));
   const handleClear = () => setShapes([]);
 
   const captureSnapshotDataUrl = useCallback((): string | null => {
+    if (paintedRenderSeqRef.current !== desiredRenderSeqRef.current) {
+      renderFrameRef.current();
+    }
+    if (wbPaintedSeqRef.current !== wbDesiredSeqRef.current) {
+      renderWhiteboardRef.current(activeShapeRef.current);
+    }
+    if (
+      paintedRenderSeqRef.current !== desiredRenderSeqRef.current ||
+      wbPaintedSeqRef.current !== wbDesiredSeqRef.current
+    ) {
+      return null;
+    }
     const base = canvasRef.current;
     const overlay = wbCanvasRef.current;
     if (!base || !overlay) return null;
@@ -1855,9 +2543,13 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     const mctx = merged.getContext('2d');
     if (!mctx) return null;
 
-    mctx.drawImage(base, 0, 0);
-    mctx.drawImage(overlay, 0, 0);
-    return merged.toDataURL('image/png');
+    try {
+      mctx.drawImage(base, 0, 0);
+      mctx.drawImage(overlay, 0, 0);
+      return merged.toDataURL('image/png');
+    } catch {
+      return null;
+    }
   }, []);
 
   const handlePinToBrief = useCallback(() => {
@@ -1875,7 +2567,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
     });
 
     setPinFeedback(true);
-    setTimeout(() => setPinFeedback(false), 1600);
+    if (pinTimeoutRef.current !== null) window.clearTimeout(pinTimeoutRef.current);
+    pinTimeoutRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setPinFeedback(false);
+    }, 1600);
   }, [captureSnapshotDataUrl, currentTime, mapId, onPinSnapshot, round.roundNumber]);
 
   useImperativeHandle(
@@ -1886,8 +2581,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         if (next.territory !== undefined) setTerritoryOn(next.territory);
         if (next.tactics !== undefined) setTacticsOn(next.tactics);
       },
-      setWhiteboard: (on, nextShapes) => {
-        setWhiteboardOn(on);
+      setWhiteboard: (on, nextShapes, opts) => {
+        activateToolMode(on ? 'whiteboard' : 'none', opts);
         if (nextShapes !== undefined) {
           setShapes(nextShapes);
         }
@@ -1901,8 +2596,10 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       toggleWhiteboard: () => handleToggleWhiteboard(),
       pinSnapshot: () => handlePinToBrief(),
       captureSnapshotDataUrl: () => captureSnapshotDataUrl(),
+      getWalkMask: (mId) => walkMasksRef.current[mId] ?? null,
+      ensureWalkMask: (mId) => loadMapResources(mId),
     }),
-    [handlePinToBrief, captureSnapshotDataUrl]
+    [handlePinToBrief, captureSnapshotDataUrl, loadMapResources, setPovMode, activateToolMode, handleToggleRuler, handleToggleWhiteboard]
   );
 
   const labels = {
@@ -1928,46 +2625,58 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         : 'Pin to Brief',
   };
 
+  // Resolve stationary pointer against current frame's displaced tokens + visibility cleanly
+  const hoveredPlayer = useMemo(() => {
+    if (!hoverPointer || whiteboardOn || rulerOn) return null;
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const vp = computeMapViewport(rect.width, rect.height);
+    const tokenOffsets = computeAliveTokenOffsets(
+      derivedPovFrame.visibleAlivePlayers,
+      vp.ox,
+      vp.oy,
+      vp.size
+    );
+
+    let closest: { player: PlayerSample; x: number; y: number; dist: number } | null = null;
+    for (const p of derivedPovFrame.visiblePlayers) {
+      const tok = p.alive ? tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 } : { dx: 0, dy: 0 };
+      const px = vp.ox + p.x * vp.size + tok.dx;
+      const py = vp.oy + p.y * vp.size + tok.dy;
+      const dist = Math.hypot(px - hoverPointer.x, py - hoverPointer.y);
+      if (dist <= 18 && (!closest || dist < closest.dist)) {
+        closest = { player: p, x: px, y: py, dist };
+      }
+    }
+    if (!closest) return null;
+    return {
+      player: closest.player,
+      x: closest.x,
+      y: closest.y,
+      canvasWidth: rect.width,
+      canvasHeight: rect.height,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoverPointer, whiteboardOn, rulerOn, derivedPovFrame, canvasLayoutVersion]);
+
   const handleCanvasMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (whiteboardOn) {
-        if (hoveredPlayer) setHoveredPlayer(null);
+      if (whiteboardOn || rulerOn) {
+        if (hoverPointer !== null) setHoverPointer(null);
         return;
       }
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-      const viewport = computeMapViewport(rect.width, rect.height);
-      const players = interpolatePlayers(round, currentTime);
-
-      let closest: { player: PlayerSample; x: number; y: number; dist: number } | null = null;
-      for (const p of players) {
-        const pt = normalizedToCanvas(p.x, p.y, viewport);
-        const dist = Math.hypot(pt.x - mouseX, pt.y - mouseY);
-        if (dist <= 18 && (!closest || dist < closest.dist)) {
-          closest = { player: p, x: pt.x, y: pt.y, dist };
-        }
-      }
-
-      if (closest) {
-        setHoveredPlayer({
-          player: closest.player,
-          x: closest.x,
-          y: closest.y,
-          canvasWidth: rect.width,
-          canvasHeight: rect.height,
-        });
-      } else if (hoveredPlayer) {
-        setHoveredPlayer(null);
-      }
+      setHoverPointer({ x: e.clientX - rect.left, y: e.clientY - rect.top });
     },
-    [whiteboardOn, hoveredPlayer, mapId, round, currentTime]
+    [whiteboardOn, rulerOn, hoverPointer]
   );
 
   const handleCanvasMouseLeave = useCallback(() => {
-    setHoveredPlayer(null);
+    setHoverPointer(null);
   }, []);
 
   const handleCanvasClick = useCallback(
@@ -1979,12 +2688,19 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
       const clickX = e.clientX - rect.left;
       const clickY = e.clientY - rect.top;
       const viewport = computeMapViewport(rect.width, rect.height);
-      const players = interpolatePlayers(round, currentTime);
+      const tokenOffsets = computeAliveTokenOffsets(
+        derivedPovFrame.visibleAlivePlayers,
+        viewport.ox,
+        viewport.oy,
+        viewport.size
+      );
 
       let closest: { player: PlayerSample; dist: number } | null = null;
-      for (const p of players) {
-        const pt = normalizedToCanvas(p.x, p.y, viewport);
-        const dist = Math.hypot(pt.x - clickX, pt.y - clickY);
+      for (const p of derivedPovFrame.visiblePlayers) {
+        const tok = p.alive ? tokenOffsets.get(p.id) ?? { dx: 0, dy: 0 } : { dx: 0, dy: 0 };
+        const px = viewport.ox + p.x * viewport.size + tok.dx;
+        const py = viewport.oy + p.y * viewport.size + tok.dy;
+        const dist = Math.hypot(px - clickX, py - clickY);
         if (dist <= 20 && (!closest || dist < closest.dist)) {
           closest = { player: p, dist };
         }
@@ -1995,63 +2711,119 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
         onSelectFocusPlayer(null);
       }
     },
-    [whiteboardOn, rulerOn, onSelectFocusPlayer, round, currentTime, focusedPlayerId]
+    [whiteboardOn, rulerOn, onSelectFocusPlayer, derivedPovFrame, focusedPlayerId]
   );
 
   const activePhase =
-    round.phases?.find((p) => currentTime >= p.startSec && currentTime <= p.endSec) ??
-    round.phases?.[round.phases.length - 1];
-  const playbookTag = lang === 'zh' ? round.playbookTagZh : round.playbookTagEn;
-  const phaseLabel = activePhase ? (lang === 'zh' ? activePhase.labelZh : activePhase.labelEn) : null;
-  const livePlayersNow = interpolatePlayers(round, currentTime);
-  const focusedPlayer = focusedPlayerId
-    ? livePlayersNow.find((p) => p.id === focusedPlayerId) ?? null
+    povMode === 'ALL'
+      ? (round.phases?.find((p) => currentTime >= p.startSec && currentTime <= p.endSec) ?? null)
+      : null;
+  const plantedNow = round.spikeEvents.find((s) => s.type === 'planted' && s.t <= currentTime) ?? null;
+  const defusedNow = round.spikeEvents.find((s) => s.type === 'defused' && s.t <= currentTime) ?? null;
+  const detonatedNow = round.spikeEvents.find((s) => s.type === 'detonated' && s.t <= currentTime) ?? null;
+  const roundSettledNow = derivedPovFrame.roundSettled;
+  const liveScoreC9 = roundSettledNow
+    ? round.c9ScoreAfter
+    : round.winner === 'C9'
+      ? Math.max(0, round.c9ScoreAfter - 1)
+      : round.c9ScoreAfter;
+  const liveScoreOpp = roundSettledNow
+    ? round.oppScoreAfter
+    : round.winner === 'OPP'
+      ? Math.max(0, round.oppScoreAfter - 1)
+      : round.oppScoreAfter;
+  const playbookTag =
+    povMode === 'ALL' && roundSettledNow
+      ? lang === 'zh'
+        ? round.playbookTagZh
+        : round.playbookTagEn
+      : null;
+  const phaseLabel =
+    povMode === 'ALL'
+      ? activePhase
+        ? lang === 'zh'
+          ? activePhase.labelZh
+          : activePhase.labelEn
+        : null
+      : defusedNow
+        ? lang === 'zh'
+          ? '爆能器已拆除 · LIVE 视角'
+          : 'SPIKE DEFUSED · LIVE POV'
+        : detonatedNow
+          ? lang === 'zh'
+            ? '爆能器已引爆 · LIVE 视角'
+            : 'SPIKE DETONATED · LIVE POV'
+          : plantedNow
+            ? lang === 'zh'
+              ? `${plantedNow.site} 点已下包 · LIVE 视角`
+              : `SITE ${plantedNow.site} PLANTED · LIVE POV`
+            : lang === 'zh'
+              ? `LIVE ${povMode} 团队视野`
+              : `LIVE ${povMode} TEAM POV`;
+  const phaseBannerClass =
+    povMode === 'ALL'
+      ? activePhase
+        ? ({
+            DEFAULT: 'phase-default',
+            CONTROL: 'phase-control',
+            EXECUTE: 'phase-execute',
+            POST_PLANT: 'phase-post-plant',
+            RETAKE: 'phase-retake',
+          } as Record<TacticalPhaseCode, string>)[activePhase.code]
+        : 'phase-default'
+      : defusedNow || detonatedNow
+        ? 'phase-retake'
+        : plantedNow
+          ? 'phase-post-plant'
+          : 'phase-default';
+  const { visiblePlayers, povVis: livePovReport } = derivedPovFrame;
+  const focusedPlayer = effectiveFocusedPlayerId
+    ? visiblePlayers.find((p) => p.id === effectiveFocusedPlayerId) ?? null
     : null;
+  const focusedInspectable = Boolean(
+    focusedPlayer &&
+      (povMode === 'ALL' ||
+        focusedPlayer.team === povMode ||
+        derivedPovFrame.inspectablePlayerIds.has(focusedPlayer.id))
+  );
   const focusedPlayerKills = focusedPlayer
-    ? round.kills.filter((k) => k.killer === focusedPlayer.name && k.t <= currentTime).length
+    ? round.kills.filter(
+        (k) =>
+          k.killerTeam === focusedPlayer.team &&
+          k.killer === focusedPlayer.name &&
+          k.t <= currentTime
+      ).length
     : 0;
   const focusedPlayerUtils = focusedPlayer
-    ? round.abilities.filter((a) => a.playerName === focusedPlayer.name && a.t <= currentTime).length
+    ? round.abilities.filter(
+        (a) =>
+          a.team === focusedPlayer.team &&
+          a.playerName === focusedPlayer.name &&
+          a.t <= currentTime &&
+          (povMode === 'ALL' || a.team === povMode || derivedPovFrame.casterObservedAbilityIds.has(a.id))
+      ).length
     : 0;
   // Most recent kill within 2.4s for top-center VCT Broadcast Kill Banner
   const recentKillBanner =
     [...round.kills]
       .reverse()
       .find((k) => currentTime >= k.t && currentTime - k.t <= 2.4) ?? null;
-  const liveStory = buildLiveStoryLine(round, livePlayersNow, currentTime, c9Name, oppName);
-  const liveSmokesForTactics: SmokeOccluder[] = getActiveAbilities(round, currentTime)
-    .filter((a) => a.event.type === 'smoke')
-    .map((a) => ({ x: a.event.x, y: a.event.y, radius: a.event.radius }));
-  const liveTactics: TacticalFrameAnalysis = analyzeTacticalFrame(
-    interpolatePlayers(round, currentTime),
+  const storyPlayers = povMode === 'ALL' ? derivedPovFrame.players : visiblePlayers;
+  const liveStory = buildLiveStoryLine(
     round,
-    mapId,
-    walkMasksRef.current[mapId] ?? null,
-    liveSmokesForTactics
-  );
-  const liveTerritory = territoryOn
-    ? computeTerritoryField(
-        interpolatePlayers(round, currentTime),
-        getActiveAbilities(round, currentTime),
-        walkMasksRef.current[mapId] ?? null,
-        48
-      )
-    : null;
-  const livePovReport = computePovVisibility(
-    interpolatePlayers(round, currentTime),
-    round,
+    storyPlayers,
     currentTime,
+    c9Name,
+    oppName,
     povMode,
-    walkMasksRef.current[mapId] ?? null,
-    liveSmokesForTactics
+    derivedPovFrame.observableAbilityIds,
+    derivedPovFrame.casterObservedAbilityIds,
+    derivedPovFrame.observableOrbIndices,
+    derivedPovFrame.inspectablePlayerIds,
+    derivedPovFrame.defusedActorObserved,
+    derivedPovFrame.abilityFirstObservedAt,
+    derivedPovFrame.onsetObservedAbilityIds
   );
-  const phaseCodeClass: Record<TacticalPhaseCode, string> = {
-    DEFAULT: 'phase-default',
-    CONTROL: 'phase-control',
-    EXECUTE: 'phase-execute',
-    POST_PLANT: 'phase-post-plant',
-    RETAKE: 'phase-retake',
-  };
 
   const activeLayersCount =
     Number(territoryOn) +
@@ -2086,6 +2858,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 key={mode}
                 type="button"
                 className={`pov-btn ${povMode === mode ? `active-${mode.toLowerCase()}` : ''}`}
+                aria-pressed={povMode === mode}
                 onClick={() => setPovMode(mode)}
                 title={
                   mode === 'ALL'
@@ -2123,6 +2896,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             <button
               type="button"
               className={`pov-btn ${isCleanPreset ? 'active-all' : ''}`}
+              aria-pressed={isCleanPreset}
               onClick={applyCleanPreset}
               title={
                 lang === 'zh'
@@ -2135,6 +2909,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             <button
               type="button"
               className={`pov-btn ${isTacticalPreset ? 'active-c9' : ''}`}
+              aria-pressed={isTacticalPreset}
               onClick={applyTacticalPreset}
               title={
                 lang === 'zh'
@@ -2148,9 +2923,21 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
 
           <div className="layers-popover-anchor" ref={layersMenuRef}>
             <button
+              ref={layersTriggerRef}
               type="button"
               className={`stage-btn layers-trigger-btn ${activeLayersCount > 0 || layersMenuOpen ? 'active-c9' : ''}`}
               onClick={() => setLayersMenuOpen((o) => !o)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setLayersMenuOpen(true);
+                  window.requestAnimationFrame(() => {
+                    const first = layersMenuElRef.current?.querySelector<HTMLButtonElement>('[role^="menuitem"]');
+                    first?.focus();
+                  });
+                }
+              }}
+              aria-haspopup="menu"
               aria-expanded={layersMenuOpen}
             >
               {lang === 'zh' ? '图层' : 'Layers'}
@@ -2161,12 +2948,42 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             </button>
 
             {layersMenuOpen && (
-              <div className="layers-dropdown-menu" role="menu">
+              <div
+                ref={layersMenuElRef}
+                className="layers-dropdown-menu"
+                role="menu"
+                onKeyDown={(e) => {
+                  const items = Array.from(
+                    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')
+                  );
+                  if (items.length === 0) return;
+                  const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    items[(idx + 1 + items.length) % items.length].focus();
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    items[(idx - 1 + items.length) % items.length].focus();
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    items[0].focus();
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    items[items.length - 1].focus();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setLayersMenuOpen(false);
+                    window.requestAnimationFrame(() => layersTriggerRef.current?.focus());
+                  }
+                }}
+              >
                 <div className="layers-group-label">
                   {lang === 'zh' ? '实时战情叠加层' : 'LIVE WAR-ROOM OVERLAYS'}
                 </div>
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={territoryOn}
                   className={`layer-menu-row ${territoryOn ? 'on' : ''}`}
                   onClick={() => setTerritoryOn((v) => !v)}
                 >
@@ -2176,6 +2993,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 </button>
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={tacticsOn}
                   className={`layer-menu-row ${tacticsOn ? 'on' : ''}`}
                   onClick={() => setTacticsOn((v) => !v)}
                 >
@@ -2190,6 +3009,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 </div>
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={activeHeatmaps.duels}
                   className={`layer-menu-row ${activeHeatmaps.duels ? 'on' : ''}`}
                   onClick={() => toggleHeatmap('duels')}
                 >
@@ -2199,6 +3020,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 </button>
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={activeHeatmaps.default}
                   className={`layer-menu-row ${activeHeatmaps.default ? 'on' : ''}`}
                   onClick={() => toggleHeatmap('default')}
                 >
@@ -2208,6 +3031,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                 </button>
                 <button
                   type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={activeHeatmaps.utility}
                   className={`layer-menu-row ${activeHeatmaps.utility ? 'on' : ''}`}
                   onClick={() => toggleHeatmap('utility')}
                 >
@@ -2221,10 +3046,12 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                     <div className="layers-menu-sep" />
                     <button
                       type="button"
+                      role="menuitem"
                       className="layer-reset-btn"
                       onClick={() => {
                         applyCleanPreset();
                         setLayersMenuOpen(false);
+                        window.requestAnimationFrame(() => layersTriggerRef.current?.focus());
                       }}
                     >
                       {lang === 'zh' ? '恢复清爽默认视图' : 'Reset to Clean View'}
@@ -2241,6 +3068,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           <button
             type="button"
             className={`stage-btn ${rulerOn ? 'active-c9' : ''}`}
+            aria-pressed={rulerOn}
             onClick={handleToggleRuler}
             title={
               lang === 'zh'
@@ -2254,6 +3082,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           <button
             type="button"
             className={`stage-btn wb-toggle ${whiteboardOn ? 'active-c9' : ''}`}
+            aria-pressed={whiteboardOn}
             onClick={handleToggleWhiteboard}
           >
             {labels.whiteboard}
@@ -2302,6 +3131,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                   key={t}
                   type="button"
                   className={`stage-btn ${wbTool === t ? 'active-c9' : ''}`}
+                  aria-pressed={wbTool === t}
                   onClick={() => setWbTool(t)}
                 >
                   {labels[t]}
@@ -2317,6 +3147,7 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
                   type="button"
                   title={c.label}
                   className={`wb-color-dot ${wbColor === c.hex ? 'selected' : ''}`}
+                  aria-pressed={wbColor === c.hex}
                   style={{ backgroundColor: c.hex }}
                   onClick={() => setWbColor(c.hex)}
                 />
@@ -2363,6 +3194,8 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handlePointerCancel}
         />
 
         <div className="canvas-top-left-stack">
@@ -2374,15 +3207,15 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
             </span>
             <span className="badge-sep">|</span>
             <span className="mono">
-              {round.c9ScoreAfter} – {round.oppScoreAfter}
+              {liveScoreC9} – {liveScoreOpp}
             </span>
           </div>
 
           {(playbookTag || phaseLabel) && (
             <div className="tactical-phase-banner">
               {playbookTag && <span className="playbook-tag">{playbookTag}</span>}
-              {activePhase && phaseLabel && (
-                <span className={`phase-pill ${phaseCodeClass[activePhase.code]}`}>
+              {phaseLabel && (
+                <span className={`phase-pill ${phaseBannerClass}`}>
                   <span className="phase-pill-dot" />
                   {phaseLabel}
                 </span>
@@ -2391,43 +3224,52 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
           )}
         </div>
 
-        {povMode !== 'ALL' && (
-          <div className={`pov-hud-badge pov-${povMode.toLowerCase()}`}>
-            <span className="mono">
-              {povMode === 'C9'
-                ? lang === 'zh'
-                  ? 'C9 视角'
-                  : 'C9 POV'
-                : lang === 'zh'
-                  ? '对手视角'
-                  : 'OPP POV'}{' '}
-              · {livePovReport.enemiesSpotted}/{livePovReport.enemiesTotalAlive}{' '}
-              {lang === 'zh' ? '已侦测' : 'Spotted'} · {livePovReport.enemiesInFog}{' '}
-              {lang === 'zh' ? '迷雾未知' : 'In Fog'}
-            </span>
-          </div>
-        )}
-
-        {recentKillBanner && (
-          <div
-            className={`kill-broadcast-banner team-${recentKillBanner.killerTeam.toLowerCase()} ${recentKillBanner.firstBlood ? 'is-fb' : ''}`}
-          >
-            {recentKillBanner.firstBlood && (
-              <span className="kb-fb-pill">
-                {lang === 'zh' ? '首杀 FB' : 'FIRST BLOOD'}
-              </span>
+        {(povMode !== 'ALL' || recentKillBanner) && (
+          <div className="canvas-top-right-stack">
+            {povMode !== 'ALL' && (
+              <div className={`pov-hud-badge pov-${povMode.toLowerCase()}`}>
+                <span className="mono">
+                  {povMode === 'C9'
+                    ? lang === 'zh'
+                      ? 'C9 视角'
+                      : 'C9 POV'
+                    : lang === 'zh'
+                      ? '对手视角'
+                      : 'OPP POV'}{' '}
+                  · {livePovReport.enemiesSpotted}/{livePovReport.enemiesTotalAlive}{' '}
+                  {lang === 'zh' ? '已侦测' : 'Spotted'} · {livePovReport.enemiesInFog}{' '}
+                  {lang === 'zh' ? '迷雾未知' : 'In Fog'}
+                </span>
+                {livePovReport.wallMaskDegraded && (
+                  <span className="pov-degraded-pill mono">
+                    {lang === 'zh' ? '无墙体遮罩 · 仅邻近' : 'No wall mask · proximity only'}
+                  </span>
+                )}
+              </div>
             )}
-            <span className={`kb-killer team-${recentKillBanner.killerTeam.toLowerCase()}`}>
-              {recentKillBanner.killer}
-            </span>
-            <span className="kb-weapon mono">
-              [{recentKillBanner.weapon}
-              {recentKillBanner.headshot ? ' · HS' : ''}]
-            </span>
-            <span className="kb-x">✕</span>
-            <span className={`kb-victim team-${recentKillBanner.victimTeam.toLowerCase()}`}>
-              {recentKillBanner.victim}
-            </span>
+
+            {recentKillBanner && (
+              <div
+                className={`kill-broadcast-banner team-${recentKillBanner.killerTeam.toLowerCase()} ${recentKillBanner.firstBlood ? 'is-fb' : ''}`}
+              >
+                {recentKillBanner.firstBlood && (
+                  <span className="kb-fb-pill">
+                    {lang === 'zh' ? '首杀 FB' : 'FIRST BLOOD'}
+                  </span>
+                )}
+                <span className={`kb-killer team-${recentKillBanner.killerTeam.toLowerCase()}`}>
+                  {recentKillBanner.killer}
+                </span>
+                <span className="kb-weapon mono">
+                  [{recentKillBanner.weapon}
+                  {recentKillBanner.headshot ? ' · HS' : ''}]
+                </span>
+                <span className="kb-x">✕</span>
+                <span className={`kb-victim team-${recentKillBanner.victimTeam.toLowerCase()}`}>
+                  {recentKillBanner.victim}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -2464,25 +3306,46 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
               )}
             </div>
             <div className="ps-stats mono">
-              <span>
-                {focusedPlayer.alive
-                  ? `${Math.round(focusedPlayer.hp)} HP`
-                  : lang === 'zh'
-                    ? '已阵亡'
-                    : 'DEAD'}
-              </span>
-              <span>·</span>
-              <span>{focusedPlayer.weapon}</span>
-              <span>·</span>
-              <span>
-                {focusedPlayerKills}K / {focusedPlayerUtils}{' '}
-                {lang === 'zh' ? '技能' : 'Util'}
-              </span>
+              {focusedInspectable ? (
+                <>
+                  <span>
+                    {focusedPlayer.alive
+                      ? `${Math.round(focusedPlayer.hp)} HP`
+                      : lang === 'zh'
+                        ? '已阵亡'
+                        : 'DEAD'}
+                  </span>
+                  <span>·</span>
+                  <span>{focusedPlayer.weapon}</span>
+                  <span>·</span>
+                  <span>
+                    {focusedPlayerKills}K / {focusedPlayerUtils}{' '}
+                    {lang === 'zh' ? '技能' : 'Util'}
+                  </span>
+                </>
+              ) : !focusedPlayer.alive ? (
+                <span>
+                  {lang === 'zh'
+                    ? `已阵亡 · ${focusedPlayerKills} 击杀记录（武器迷雾遮蔽）`
+                    : `DEAD · ${focusedPlayerKills}K (loadout hidden)`}
+                </span>
+              ) : (
+                <span>
+                  {lang === 'zh'
+                    ? `侦测信号 · ${focusedPlayerKills} 击杀记录（血量/武器迷雾遮蔽）`
+                    : `RECON SPOT · ${focusedPlayerKills}K (HP & loadout hidden)`}
+                </span>
+              )}
             </div>
           </div>
         )}
 
-        {hoveredPlayer && !whiteboardOn && (
+        {hoveredPlayer && !whiteboardOn && !rulerOn && (() => {
+          const hoverInspectable =
+            povMode === 'ALL' ||
+            hoveredPlayer.player.team === povMode ||
+            derivedPovFrame.inspectablePlayerIds.has(hoveredPlayer.player.id);
+          return (
           <div
             className="player-hover-tooltip"
             style={{
@@ -2514,46 +3377,105 @@ export const TacticalMapCanvas = forwardRef<TacticalMapCanvasHandle, TacticalMap
               </span>
             </div>
             <div className="tooltip-meta">
-              <span className={`tooltip-hp ${hoveredPlayer.player.alive ? '' : 'dead'}`}>
-                {hoveredPlayer.player.alive
-                  ? `${Math.round(hoveredPlayer.player.hp)} HP`
-                  : lang === 'zh'
-                    ? '已阵亡'
-                    : 'DEAD'}
-              </span>
-              <span className="tooltip-sep">·</span>
-              <span className="tooltip-weapon">{hoveredPlayer.player.weapon}</span>
-              {hoveredPlayer.player.hasSpike && (
-                <span className="tooltip-spike-badge">
-                  {lang === 'zh' ? '爆能器' : 'SPIKE'}
-                </span>
-              )}
-              {hoveredPlayer.player.alive && hoveredPlayer.player.speedMps !== undefined && (
+              {hoverInspectable ? (
                 <>
-                  <span className="tooltip-sep">·</span>
-                  <span className="mono" style={{ color: '#94a3b8' }}>
-                    {hoveredPlayer.player.speedMps.toFixed(1)}m/s{' '}
-                    {hoveredPlayer.player.staminaMode === 'walk'
-                      ? lang === 'zh'
-                        ? '静步'
-                        : 'SILENT'
-                      : hoveredPlayer.player.staminaMode === 'still'
-                        ? lang === 'zh'
-                          ? '架枪'
-                          : 'HOLD'
-                        : lang === 'zh'
-                          ? '奔跑'
-                          : 'RUN'}
+                  <span className={`tooltip-hp ${hoveredPlayer.player.alive ? '' : 'dead'}`}>
+                    {hoveredPlayer.player.alive
+                      ? `${Math.round(hoveredPlayer.player.hp)} HP`
+                      : lang === 'zh'
+                        ? '已阵亡'
+                        : 'DEAD'}
                   </span>
+                  <span className="tooltip-sep">·</span>
+                  <span className="tooltip-weapon">{hoveredPlayer.player.weapon}</span>
+                  {hoveredPlayer.player.hasSpike && (
+                    <span className="tooltip-spike-badge">
+                      {lang === 'zh' ? '爆能器' : 'SPIKE'}
+                    </span>
+                  )}
+                  {hoveredPlayer.player.alive && hoveredPlayer.player.speedMps !== undefined && (
+                    <>
+                      <span className="tooltip-sep">·</span>
+                      <span className="mono" style={{ color: '#94a3b8' }}>
+                        {hoveredPlayer.player.speedMps.toFixed(1)}m/s{' '}
+                        {hoveredPlayer.player.staminaMode === 'walk'
+                          ? lang === 'zh'
+                            ? '静步'
+                            : 'SILENT'
+                          : hoveredPlayer.player.staminaMode === 'still'
+                            ? lang === 'zh'
+                              ? '架枪'
+                              : 'HOLD'
+                            : lang === 'zh'
+                              ? '奔跑'
+                              : 'RUN'}
+                      </span>
+                    </>
+                  )}
                 </>
+              ) : !hoveredPlayer.player.alive ? (
+                <span className="tooltip-hp dead">
+                  {lang === 'zh'
+                    ? '已阵亡 · 武器迷雾遮蔽'
+                    : 'DEAD · loadout hidden'}
+                </span>
+              ) : (
+                <span className="tooltip-hp">
+                  {lang === 'zh'
+                    ? '技能侦测定位 · 血量与武器未知'
+                    : 'RECON SPOT · HP & weapon hidden'}
+                </span>
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
-      {/* v2.0 + v2.2 + v3.2 Live Reasoning Bar (Tactical mode) OR Plain-Language Story Bar (Clean mode — zero layout jump!) */}
-      {tacticsOn || territoryOn ? (
+      {/* Tour Narrator Bar (docked outside map canvas so it never obscures players or scale bar) */}
+      {tourStep !== null && tourCaption ? (
+        <div className="tour-narrator-bar" role="status" aria-live="polite">
+          <div className="tour-micro-dots" role="group" aria-label="Tour progress">
+            {[1, 2, 3, 4, 5, 6].map((step) => (
+              <button
+                key={step}
+                type="button"
+                aria-pressed={step === tourStep}
+                aria-current={step === tourStep ? 'step' : undefined}
+                className={`tour-dot-pill ${
+                  step === tourStep ? 'active' : step < tourStep ? 'done' : 'upcoming'
+                }`}
+                onClick={() => onSelectTourStep?.(step)}
+                title={tourCaption}
+                aria-label={`Step ${step}`}
+              />
+            ))}
+          </div>
+          <span className="tour-narrator-text">{tourCaption}</span>
+          <button
+            type="button"
+            className="tour-step-btn"
+            onClick={onAdvanceTourStep}
+            title={lang === 'zh' ? '下一步演示' : 'Next Tour Beat'}
+          >
+            {tourStep < 6
+              ? lang === 'zh'
+                ? '下一步 ⏭'
+                : 'Next ⏭'
+              : lang === 'zh'
+                ? '完成 ✓'
+                : 'Finish ✓'}
+          </button>
+          <button
+            type="button"
+            className="tour-close-x"
+            onClick={onStopTour}
+            aria-label={lang === 'zh' ? '退出导览' : 'Exit Tour'}
+          >
+            ✕
+          </button>
+        </div>
+      ) : (tacticsOn || territoryOn) && liveTactics ? (
         <div className="tactical-reasoning-bar">
           {liveTerritory && (
             <span className="tact-terr-pill mono">

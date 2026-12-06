@@ -2,6 +2,10 @@ node_modules/
 dist/
 .DS_Store
 *.log
+.env
+.env.local
+.env.*.local
+!.env.example
 .idea/workspace.xml
 .idea/shelf/
 
@@ -13,3 +17,4 @@ stl-hackathon-2026-grid-starter/
 *.sqlite
 *.duckdb
 .grid-cache/
+.tmp/

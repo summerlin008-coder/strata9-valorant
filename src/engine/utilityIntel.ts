@@ -34,6 +34,7 @@ export interface UtilityCastPoint {
   landX: number;
   landY: number;
   inferredLanding: boolean;
+  has3DView: boolean;
   preRoundSetup: boolean;
   zone: string;
   supplementQuality: SupplementQuality;
@@ -71,6 +72,7 @@ export interface UtilityIntelReport {
   teamName: string;
   eligibleRounds: number;
   totalCasts: number;
+  allCategoryTotal: number;
   supplementCoveragePct: number;
   categoryCounts: Record<AbilityCategory, number>;
   availablePlayers: string[];
@@ -88,6 +90,7 @@ export const CATEGORY_PRIORITY: Record<AbilityCategory, number> = {
   flash: 5,
   ultimate: 6,
   movement: 7,
+  unknown: 8,
 };
 
 function inferCategoryFallback(ab: AbilityEvent): AbilityCategory {
@@ -174,6 +177,7 @@ export function analyzeUtilityPlacement(
     flash: 0,
     ultimate: 0,
     movement: 0,
+    unknown: 0,
   };
 
   const playerSet = new Set<string>();
@@ -194,12 +198,15 @@ export function analyzeUtilityPlacement(
       if (!abilityMap.has(abId)) {
         abilityMap.set(abId, { id: abId, name: abName, category: cat });
       }
-      categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
 
-      if (filter.category !== 'all' && cat !== filter.category) continue;
       if (filter.playerName !== 'ALL' && ab.playerName !== filter.playerName) continue;
       if (filter.abilityId !== 'ALL' && abId !== filter.abilityId) continue;
       if (!matchesTimeWindow(ab.t, filter.timeWindow)) continue;
+
+      categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
+
+      if (ab.unlocated) continue;
+      if (filter.category !== 'all' && cat !== filter.category) continue;
 
       allTeamPoints.push({
         id: ab.id,
@@ -217,6 +224,7 @@ export function analyzeUtilityPlacement(
         landX: ab.x,
         landY: ab.y,
         inferredLanding: Boolean(ab.inferredLanding),
+        has3DView: Boolean(ab.has3DView),
         preRoundSetup: Boolean(ab.preRoundSetup),
         zone: ab.zone,
         supplementQuality: ab.supplementQuality ?? 'grid_only',
@@ -247,7 +255,7 @@ export function analyzeUtilityPlacement(
     const meanCastY = +(casts.reduce((a, c) => a + c.castY, 0) / casts.length).toFixed(4);
     const meanLandX = +(casts.reduce((a, c) => a + c.landX, 0) / casts.length).toFixed(4);
     const meanLandY = +(casts.reduce((a, c) => a + c.landY, 0) / casts.length).toFixed(4);
-    const has3DAim = casts.some((c) => c.supplementQuality !== 'grid_only');
+    const has3DAim = casts.some((c) => c.inferredLanding && c.has3DView);
 
     // Pick earliest round as proof anchor
     const sortedCasts = [...casts].sort((a, b) => a.roundNumber - b.roundNumber || a.t - b.t);
@@ -300,14 +308,16 @@ export function analyzeUtilityPlacement(
     return CATEGORY_PRIORITY[a.category] - CATEGORY_PRIORITY[b.category];
   });
 
-  const supHits = allTeamPoints.filter((p) => p.supplementQuality !== 'grid_only').length;
+  const supHits = allTeamPoints.filter((p) => p.inferredLanding && p.has3DView).length;
   const supplementCoveragePct =
     allTeamPoints.length > 0 ? Math.round((supHits / allTeamPoints.length) * 100) : 0;
+  const allCategoryTotal = Object.values(categoryCounts).reduce((a, b) => a + b, 0);
 
   return {
     teamName,
     eligibleRounds: eligibleRoundsList.length,
     totalCasts: allTeamPoints.length,
+    allCategoryTotal,
     supplementCoveragePct,
     categoryCounts,
     availablePlayers: Array.from(playerSet).sort(),

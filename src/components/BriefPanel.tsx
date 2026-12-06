@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatClockMs } from '../engine/fogAndResources';
 import type { ScoutingRule, SiteSplitStat } from '../engine/scouting';
 import type { CoachBookmark, CoachBookmarkTag } from '../types/telemetry';
 import type { PinnedSnapshot } from './TacticalMapCanvas';
@@ -27,12 +28,6 @@ export const BOOKMARK_TAG_META: Record<
   spacing: { en: 'Spacing / Trade', zh: '补枪间距', colorClass: 'bm-sky' },
   'post-plant': { en: 'Post-Plant', zh: '残局守包', colorClass: 'bm-emerald' },
 };
-
-function fmtTime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
-}
 
 export const BriefPanel: React.FC<BriefPanelProps> = ({
   seriesTitle,
@@ -69,8 +64,9 @@ export const BriefPanel: React.FC<BriefPanelProps> = ({
       lines.push('', `## Coach Film-Room Bookmarks (${bookmarks.length})`);
       bookmarks.forEach((bm, i) => {
         const tagLabel = BOOKMARK_TAG_META[bm.tag]?.en ?? bm.tag;
+        const wpText = typeof bm.wpPct === 'number' ? ` · WP ${bm.wpPct}%` : '';
         lines.push(
-          `${i + 1}. **[${tagLabel}] R${bm.roundNumber} @ ${fmtTime(bm.timeSec)}** (Score ${bm.scoreLabel} · WP ${bm.wpPct}%) — ${bm.note || 'Tagged for team film review'}`
+          `${i + 1}. **[${tagLabel}] R${bm.roundNumber} @ ${formatClockMs(bm.timeSec, 3)}** (Score ${bm.scoreLabel}${wpText}) — ${bm.note || 'Tagged for team film review'}`
         );
       });
     }
@@ -156,8 +152,9 @@ export const BriefPanel: React.FC<BriefPanelProps> = ({
         </div>
       ) : (
         <div className="bookmark-list">
-          {bookmarks.map((bm) => {
+          {bookmarks.map((bm, bmIdx) => {
             const meta = BOOKMARK_TAG_META[bm.tag];
+            const clockStr = formatClockMs(bm.timeSec, 3);
             return (
               <div key={bm.id} className="bookmark-card">
                 <div className="bookmark-card-top">
@@ -165,13 +162,18 @@ export const BriefPanel: React.FC<BriefPanelProps> = ({
                     {lang === 'zh' ? meta.zh : meta.en}
                   </span>
                   <span className="mono bm-time">
-                    R{bm.roundNumber} · {fmtTime(bm.timeSec)} · WP {bm.wpPct}%
+                    R{bm.roundNumber} · {clockStr}
+                    {typeof bm.wpPct === 'number' ? ` · WP ${bm.wpPct}%` : ''}
                   </span>
                   <button
                     type="button"
                     className="snapshot-del-btn"
                     onClick={() => onRemoveBookmark(bm.id)}
-                    aria-label="Remove bookmark"
+                    aria-label={
+                      lang === 'zh'
+                        ? `删除第 ${bmIdx + 1} 条复盘书签 R${bm.roundNumber} ${clockStr} (${meta.zh})`
+                        : `Remove bookmark #${bmIdx + 1} R${bm.roundNumber} at ${clockStr} (${meta.en})`
+                    }
                   >
                     ✕
                   </button>
@@ -237,7 +239,7 @@ export const BriefPanel: React.FC<BriefPanelProps> = ({
         </div>
       ) : (
         <div className="snapshot-grid">
-          {snapshots.map((snap) => (
+          {snapshots.map((snap, snapIdx) => (
             <div key={snap.id} className="snapshot-card">
               <img src={snap.dataUrl} alt={snap.caption} className="snapshot-img" />
               <div className="snapshot-footer">
@@ -246,6 +248,11 @@ export const BriefPanel: React.FC<BriefPanelProps> = ({
                   type="button"
                   className="snapshot-del-btn"
                   onClick={() => onRemoveSnapshot(snap.id)}
+                  aria-label={
+                    lang === 'zh'
+                      ? `删除第 ${snapIdx + 1} 张战术板截图 ${snap.caption}`
+                      : `Remove snapshot #${snapIdx + 1} ${snap.caption}`
+                  }
                 >
                   ✕
                 </button>

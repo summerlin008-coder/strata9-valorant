@@ -1,3 +1,4 @@
+import type { PovMode } from './fogAndResources';
 import type { PlayerSample, RoundData } from '../types/telemetry';
 
 export type StoryMood = 'opening' | 'utility' | 'duel' | 'plant' | 'fake' | 'clutch' | 'end';
@@ -12,42 +13,104 @@ export interface LiveStoryLine {
 
 export function buildLiveStoryLine(
   round: RoundData,
-  players: PlayerSample[],
+  visiblePlayers: PlayerSample[],
   currentTime: number,
   c9Name = 'Cloud9',
-  oppName = 'Opponent'
+  oppName = 'Opponent',
+  povMode: PovMode = 'ALL',
+  observableAbilityIds?: Set<string>,
+  casterObservedAbilityIds?: Set<string>,
+  observableOrbIndices?: Set<number>,
+  inspectablePlayerIds?: Set<string>,
+  defusedActorObserved?: boolean,
+  abilityFirstObservedAt?: Map<string, number>,
+  onsetObservedAbilityIds?: Set<string>
 ): LiveStoryLine {
-  const c9Alive = players.filter((p) => p.team === 'C9' && p.alive);
-  const oppAlive = players.filter((p) => p.team === 'OPP' && p.alive);
-  const c9N = c9Alive.length;
-  const oppN = oppAlive.length;
+  const c9AliveVisible = visiblePlayers.filter((p) => p.team === 'C9' && p.alive);
+  const oppAliveVisible = visiblePlayers.filter((p) => p.team === 'OPP' && p.alive);
+  const baseTick = round.ticks[0]?.players ?? [];
+  const initC9Count =
+    povMode === 'ALL'
+      ? Math.max(1, baseTick.filter((p) => p.team === 'C9').length || 5)
+      : Math.max(1, c9AliveVisible.length || (baseTick.filter((p) => p.team === 'C9').length || 5));
+  const initOppCount =
+    povMode === 'ALL'
+      ? Math.max(1, baseTick.filter((p) => p.team === 'OPP').length || 5)
+      : Math.max(1, oppAliveVisible.length || (baseTick.filter((p) => p.team === 'OPP').length || 5));
 
-  // 1. Fresh Spike Defused / Detonated
-  const endSpike = round.spikeEvents.find(
-    (s) => (s.type === 'defused' || s.type === 'detonated') && currentTime >= s.t && currentTime - s.t <= 4
+  // Determine causal survivors & alive counts from nearest-prior tick minus post-tick kills (uniform across ALL/Fog)
+  let latestTickPlayers: PlayerSample[] | null = null;
+  let latestTickT = -1;
+  for (let i = 0; i < round.ticks.length; i++) {
+    if (round.ticks[i].t > currentTime) break;
+    latestTickPlayers = round.ticks[i].players;
+    latestTickT = round.ticks[i].t;
+  }
+  const c9PostTickVictims = new Set(
+    round.kills
+      .filter((k) => k.t > latestTickT && k.t <= currentTime && k.victimTeam === 'C9')
+      .map((k) => k.victim)
   );
-  if (endSpike) {
-    if (endSpike.type === 'defused') {
+  const oppPostTickVictims = new Set(
+    round.kills
+      .filter((k) => k.t > latestTickT && k.t <= currentTime && k.victimTeam === 'OPP')
+      .map((k) => k.victim)
+  );
+  const c9CausalAlive = (
+    latestTickPlayers ? latestTickPlayers.filter((p) => p.team === 'C9' && p.alive) : c9AliveVisible
+  ).filter((p) => !c9PostTickVictims.has(p.name));
+  const oppCausalAlive = (
+    latestTickPlayers ? latestTickPlayers.filter((p) => p.team === 'OPP' && p.alive) : oppAliveVisible
+  ).filter((p) => !oppPostTickVictims.has(p.name));
+  const c9N = latestTickPlayers
+    ? c9CausalAlive.length
+    : povMode === 'ALL'
+      ? c9AliveVisible.length
+      : Math.max(0, initC9Count - c9PostTickVictims.size);
+  const oppN = latestTickPlayers
+    ? oppCausalAlive.length
+    : povMode === 'ALL'
+      ? oppAliveVisible.length
+      : Math.max(0, initOppCount - oppPostTickVictims.size);
+
+  // 1. Settled Spike state (never reveal unseen enemy defuser identity in Fog POV)
+  const settledSpike = round.spikeEvents.find(
+    (s) => (s.type === 'defused' || s.type === 'detonated') && currentTime >= s.t
+  );
+  if (settledSpike) {
+    if (settledSpike.type === 'defused') {
+      const defTeam = round.c9Side === 'DEF' ? 'C9' : 'OPP';
+      const defTeamName = defTeam === 'C9' ? c9Name : oppName;
+      const actorKnown =
+        povMode === 'ALL' ||
+        defTeam === povMode ||
+        Boolean(defusedActorObserved);
+      const actorEn = actorKnown ? settledSpike.playerName : `${defTeamName} Defender`;
+      const actorZh = actorKnown ? settledSpike.playerName : `${defTeamName} 防守方`;
       return {
         mood: 'end',
         badgeEn: 'DEFUSED',
         badgeZh: '拆包翻盘',
-        textEn: `${endSpike.playerName} sticks the defuse on ${endSpike.site}-Site to close Round ${round.roundNumber}.`,
-        textZh: `${endSpike.playerName} 在 ${endSpike.site} 点强拆爆能器成功，终结第 ${round.roundNumber} 回合。`,
+        textEn: `${actorEn} sticks the defuse on ${settledSpike.site}-Site to close Round ${round.roundNumber}.`,
+        textZh: `${actorZh} 在 ${settledSpike.site} 点强拆爆能器成功，终结第 ${round.roundNumber} 回合。`,
       };
     }
     return {
       mood: 'end',
       badgeEn: 'DETONATED',
       badgeZh: '引爆获胜',
-      textEn: `Spike detonates on ${endSpike.site}-Site — attackers lock down the post-plant.`,
-      textZh: `爆能器在 ${endSpike.site} 点引爆，进攻方稳健守包拿下本分。`,
+      textEn: `Spike detonates on ${settledSpike.site}-Site — attackers lock down the post-plant.`,
+      textZh: `爆能器在 ${settledSpike.site} 点引爆，进攻方稳健守包拿下本分。`,
     };
   }
 
-  // 2. Active Fake Defuse mindgame
+  // 2. Active Fake Defuse mindgame (NEVER look ahead past currentTime!)
   const recentFake = (round.defuseAttempts ?? []).find(
-    (d) => d.type === 'stop' && currentTime >= d.t - 0.3 && currentTime - d.t <= 2.6
+    (d) =>
+      d.type === 'stop' &&
+      currentTime >= d.t &&
+      currentTime - d.t <= 2.6 &&
+      (povMode === 'ALL' || d.team === povMode)
   );
   if (recentFake) {
     return {
@@ -59,7 +122,7 @@ export function buildLiveStoryLine(
     };
   }
 
-  // 3. Fresh Kill / First Blood (within 2.8s)
+  // 3. Fresh Kill / First Blood (public killfeed within 2.8s)
   const freshKill = [...round.kills]
     .reverse()
     .find((k) => currentTime >= k.t && currentTime - k.t <= 2.8);
@@ -75,12 +138,14 @@ export function buildLiveStoryLine(
     };
   }
 
-  // 4. Live 1vX Clutch tension
+  // 4. Live 1vX Clutch tension (never identify hidden enemy weapon/location in Fog POV)
   if ((c9N === 1 && oppN >= 1) || (oppN === 1 && c9N >= 1)) {
-    const solo = c9N === 1 ? c9Alive[0] : oppAlive[0];
-    const enemies = c9N === 1 ? oppN : c9N;
-    const soloTeam = c9N === 1 ? c9Name : oppName;
-    if (solo) {
+    const c9IsSolo = c9N === 1;
+    const soloTeamVisible = povMode === 'ALL' || (c9IsSolo ? povMode === 'C9' : povMode === 'OPP');
+    const solo = (c9IsSolo ? c9CausalAlive : oppCausalAlive)[0];
+    const enemies = c9IsSolo ? oppN : c9N;
+    const soloTeam = c9IsSolo ? c9Name : oppName;
+    if (solo && soloTeamVisible) {
       return {
         mood: 'clutch',
         badgeEn: `CLUTCH 1v${enemies}`,
@@ -89,9 +154,16 @@ export function buildLiveStoryLine(
         textZh: `${soloTeam} 仅剩 ${solo.name}（${solo.agent} · ${solo.weapon}）一人，正在应对 1v${enemies} 残局。`,
       };
     }
+    return {
+      mood: 'clutch',
+      badgeEn: `CLUTCH 1v${enemies}`,
+      badgeZh: `残局 1v${enemies}`,
+      textEn: `${soloTeam} is down to a 1v${enemies} clutch — location masked in Fog of War.`,
+      textZh: `${soloTeam} 进入 1v${enemies} 残局，具体武器与站位受战争迷雾遮蔽。`,
+    };
   }
 
-  // 5. Post-plant retake state
+  // 5. Post-plant retake state (public bomb-planted HUD cue)
   const planted = round.spikeEvents.find((s) => s.type === 'planted' && currentTime >= s.t);
   if (planted) {
     const rem = Math.max(0, 45 - (currentTime - planted.t));
@@ -104,37 +176,90 @@ export function buildLiveStoryLine(
     };
   }
 
-  // 6. Fresh Ultimate Orb capture (within 2.5s)
-  const freshOrb = (round.orbCaptures ?? []).find(
-    (o) => currentTime >= o.t && currentTime - o.t <= 2.5
-  );
-  if (freshOrb) {
+  // 6. Fresh Ultimate Orb capture (disclosed only when own team or explicitly observed in POV)
+  const orbList = round.orbCaptures ?? [];
+  let freshOrbIdx = -1;
+  for (let oi = 0; oi < orbList.length; oi++) {
+    const o = orbList[oi];
+    if (
+      currentTime >= o.t &&
+      currentTime - o.t <= 2.5 &&
+      (povMode === 'ALL' || o.team === povMode || Boolean(observableOrbIndices?.has(oi)))
+    ) {
+      freshOrbIdx = oi;
+      break;
+    }
+  }
+  if (freshOrbIdx >= 0) {
+    const freshOrb = orbList[freshOrbIdx];
+    const teamLabel = freshOrb.team === 'C9' ? c9Name : oppName;
+    const isOwn = povMode === 'ALL' || freshOrb.team === povMode;
     return {
       mood: 'utility',
       badgeEn: 'ULT ORB +1',
       badgeZh: '大招球争夺',
-      textEn: `${freshOrb.playerName} secures the ${freshOrb.zone} Ultimate Orb (+1 Ult point).`,
-      textZh: `${freshOrb.playerName} 控下 ${freshOrb.zone} 大招球（大招充能 +1），抢占资源优势。`,
+      textEn: isOwn
+        ? `${freshOrb.playerName} secures the ${freshOrb.zone} Ultimate Orb (+1 Ult point).`
+        : `Observed ${teamLabel} securing the ${freshOrb.zone} Ultimate Orb (+1 Ult point).`,
+      textZh: isOwn
+        ? `${freshOrb.playerName} 控下 ${freshOrb.zone} 大招球（大招充能 +1），抢占资源优势。`
+        : `目击 ${teamLabel} 控下 ${freshOrb.zone} 大招球（+1 充能）。`,
     };
   }
 
-  // 7. Recent Utility cast (within 3.0s)
-  const freshUtil = [...round.abilities]
-    .reverse()
-    .find((a) => !a.preRoundSetup && currentTime >= a.t && currentTime - a.t <= 3.0);
-  if (freshUtil) {
+  // 7. Recent observable Utility (sorted chronologically by observation time, describing unwitnessed onset passively)
+  const freshUtilCandidates: Array<{
+    ab: RoundData['abilities'][0];
+    obsT: number;
+    onsetObserved: boolean;
+  }> = [];
+  for (const a of round.abilities) {
+    if (a.preRoundSetup) continue;
+    const isOwn = povMode === 'ALL' || a.team === povMode;
+    if (!isOwn && (!observableAbilityIds || !observableAbilityIds.has(a.id))) continue;
+    const obsT = isOwn ? a.t : abilityFirstObservedAt?.get(a.id);
+    if (obsT === undefined || obsT > currentTime || currentTime - obsT > 3.0) continue;
+    const onsetObserved = isOwn || Boolean(onsetObservedAbilityIds?.has(a.id));
+    freshUtilCandidates.push({ ab: a, obsT, onsetObserved });
+  }
+  freshUtilCandidates.sort((a, b) => b.obsT - a.obsT || a.ab.id.localeCompare(b.ab.id));
+  const freshUtilItem = freshUtilCandidates[0];
+  if (freshUtilItem) {
+    const { ab: freshUtil, onsetObserved } = freshUtilItem;
     const abName = freshUtil.abilityName || freshUtil.type.toUpperCase();
+    const utilTeamName = freshUtil.team === 'C9' ? c9Name : oppName;
+    const casterKnown =
+      povMode === 'ALL' ||
+      freshUtil.team === povMode ||
+      Boolean(casterObservedAbilityIds?.has(freshUtil.id));
+    const actorEn = casterKnown ? `${freshUtil.playerName} (${freshUtil.agent})` : utilTeamName;
+    const actorZh = casterKnown ? `${freshUtil.playerName}（${freshUtil.agent}）` : utilTeamName;
+    if (!onsetObserved) {
+      return {
+        mood: 'utility',
+        badgeEn: 'UTILITY',
+        badgeZh: '道具博弈',
+        textEn: `Observed ${utilTeamName} ${abName} active in ${freshUtil.zone}.`,
+        textZh: `侦测到 ${utilTeamName} 在 ${freshUtil.zone} 部署的 ${abName} 生效中。`,
+      };
+    }
     return {
       mood: 'utility',
       badgeEn: 'UTILITY',
       badgeZh: '道具博弈',
-      textEn: `${freshUtil.playerName} (${freshUtil.agent}) casts ${abName} toward ${freshUtil.zone}.`,
-      textZh: `${freshUtil.playerName}（${freshUtil.agent}）向 ${freshUtil.zone} 释放 ${abName}，争夺通道控制权。`,
+      textEn: `${actorEn} casts ${abName} toward ${freshUtil.zone}.`,
+      textZh: `${actorZh} 向 ${freshUtil.zone} 释放 ${abName}，争夺通道控制权。`,
     };
   }
 
-  // 8. Opening / Heavy-weapon watch
-  const opHolder = players.find((p) => p.alive && (p.hasOperator || p.weapon === 'Operator'));
+  // 8. Opening / Heavy-weapon watch (fail closed in Fog POV unless causal survivor AND inspectable via LOS)
+  const opHolder = visiblePlayers.find(
+    (p) =>
+      p.alive &&
+      (p.hasOperator || p.weapon === 'Operator') &&
+      !(p.team === 'C9' ? c9PostTickVictims : oppPostTickVictims).has(p.name) &&
+      (povMode === 'ALL' || p.team === povMode || Boolean(inspectablePlayerIds?.has(p.id)))
+  );
   if (opHolder) {
     return {
       mood: 'opening',

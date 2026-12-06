@@ -67,6 +67,7 @@ export interface AnnotatedKill {
   kill: KillEvent;
   tradeStatus: 'traded' | 'untraded';
   tradedInSec?: number;
+  refragTimeSec?: number;
   traderName?: string;
 }
 
@@ -128,19 +129,29 @@ function segmentIntersection(
  */
 export function annotateKillChains(round: RoundData): AnnotatedKill[] {
   return round.kills.map((k, idx) => {
-    const trade = round.kills.find(
-      (k2, j) =>
-        j > idx &&
-        k2.t - k.t <= 4.0 &&
-        k2.victim === k.killer &&
-        k2.killerTeam === k.victimTeam
-    );
-    if (trade) {
+    let bestTrade: { idx: number; kill: KillEvent; dt: number } | null = null;
+    round.kills.forEach((k2, j) => {
+      if (j === idx) return;
+      const dt = k2.t - k.t;
+      if (dt < 0 || dt > 4.0) return;
+      if (dt === 0 && j < idx) return; // Same-ms earlier array entry cannot refrag a later kill
+      if (k2.victim !== k.killer || k2.victimTeam !== k.killerTeam || k2.killerTeam !== k.victimTeam) return;
+      if (
+        !bestTrade ||
+        k2.t < bestTrade.kill.t ||
+        (k2.t === bestTrade.kill.t && j < bestTrade.idx)
+      ) {
+        bestTrade = { idx: j, kill: k2, dt };
+      }
+    });
+    if (bestTrade !== null) {
+      const hit: { idx: number; kill: KillEvent; dt: number } = bestTrade;
       return {
         kill: k,
         tradeStatus: 'traded',
-        tradedInSec: +(trade.t - k.t).toFixed(1),
-        traderName: trade.killer,
+        tradedInSec: Number(hit.dt.toFixed(1)),
+        refragTimeSec: hit.kill.t,
+        traderName: hit.kill.killer,
       };
     }
     return {
@@ -161,7 +172,8 @@ export function analyzeTacticalFrame(
   round: RoundData,
   mapId: MapId,
   walkMask: WalkabilityMask | null = null,
-  activeSmokes: SmokeOccluder[] = []
+  activeSmokes: SmokeOccluder[] = [],
+  povFiltered = false
 ): TacticalFrameAnalysis {
   const alive = players.filter((p) => p.alive);
   const byTeam: Record<TeamId, PlayerSample[]> = {
@@ -172,9 +184,10 @@ export function analyzeTacticalFrame(
   const atkTeam: TeamId = round.c9Side === 'ATK' ? 'C9' : 'OPP';
   const defTeam: TeamId = round.c9Side === 'DEF' ? 'C9' : 'OPP';
 
-  // 1. Precompute LOS endpoints for crossfire geometry
+  // 1. Precompute LOS endpoints for crossfire geometry (skipping redacted/unknown-aim contacts)
   const rayEnds = new Map<string, { x: number; y: number }>();
   for (const p of alive) {
+    if (p.redacted || !Number.isFinite(p.aimRad)) continue;
     const range = p.hasOperator || p.weapon === 'Operator' ? 0.3 : 0.19;
     rayEnds.set(p.id, castSingleLosRay(walkMask, p.x, p.y, p.aimRad, range, activeSmokes));
   }
@@ -187,6 +200,7 @@ export function analyzeTacticalFrame(
     const mates = byTeam[team];
     const isAtk = team === atkTeam;
 
+    let teamTradePairs = 0;
     // Pairwise analysis: Crossfires & Trade spacing
     for (let i = 0; i < mates.length; i++) {
       for (let j = i + 1; j < mates.length; j++) {
@@ -194,8 +208,9 @@ export function analyzeTacticalFrame(
         const b = mates[j];
         const distM = worldDistanceMeters(mapId, a.x, a.y, b.x, b.y);
 
-        // Trade-ready duo spacing (4m..12.5m)
-        if (distM >= 3.5 && distM <= 12.5 && tradePairs.length < 6) {
+        // Trade-ready duo spacing (3.5m..12.5m), capped per team so both sides get representation
+        if (distM >= 3.5 && distM <= 12.5 && teamTradePairs < 4) {
+          teamTradePairs++;
           tradePairs.push({
             team,
             playerA: a.name,
@@ -210,8 +225,9 @@ export function analyzeTacticalFrame(
 
         // Crossfire (犄角交叉火力): separated by 7m..38m with intersecting sightlines at 32°..148°
         if (distM >= 7 && distM <= 38) {
-          const endA = rayEnds.get(a.id)!;
-          const endB = rayEnds.get(b.id)!;
+          const endA = rayEnds.get(a.id);
+          const endB = rayEnds.get(b.id);
+          if (!endA || !endB) continue;
           const hit = segmentIntersection(a.x, a.y, endA.x, endA.y, b.x, b.y, endB.x, endB.y);
           if (hit) {
             const vAx = hit.x - a.x;
@@ -310,7 +326,7 @@ export function analyzeTacticalFrame(
 
   // 3. Detect Local Numerical Overload & Nearest Rotator ETA
   let overload: LocalOverloadInfo | null = null;
-  let bestDiff = 1; // require at least +2 local manpower edge or 3v1/4v2
+  let bestDiff = 2; // strictly require >= +2 local manpower edge (e.g. 3v1 or 4v2)
   for (const lane of laneKeys) {
     const aN = atkCounts[lane];
     const dN = defCounts[lane];
@@ -365,19 +381,29 @@ export function analyzeTacticalFrame(
       overload.nearestRotatorName && overload.rotateEtaSec
         ? `（${overload.nearestRotatorName} 支援需 ${overload.rotateEtaSec}s）`
         : '';
-    reasoningEn += ` · ${overload.lane} ${overload.atkCount}v${overload.defCount} local overload${etaEn}`;
-    reasoningZh += ` · ${overload.lane} 形成局部 ${overload.atkCount}v${overload.defCount} 多打少${etaZh}`;
+    const overloadScopeEn = povFiltered ? 'observed overload' : 'local overload';
+    const overloadScopeZh = povFiltered ? '可见局部多打少' : '局部多打少';
+    reasoningEn += ` · ${overload.lane} ${overload.atkCount}v${overload.defCount} ${overloadScopeEn}${etaEn}`;
+    reasoningZh += ` · ${overload.lane} 形成 ${overload.atkCount}v${overload.defCount} ${overloadScopeZh}${etaZh}`;
   } else if (defCross.length > 0) {
     reasoningEn += ` · ${defCross[0].playerA}+${defCross[0].playerB} ${defCross[0].angleDeg}° crossfire locking ${defCross[0].zone}`;
     reasoningZh += ` · ${defCross[0].playerA} 与 ${defCross[0].playerB} 在 ${defCross[0].zone} 架起 ${defCross[0].angleDeg}° 犄角交叉火力`;
   }
 
   if (lurker) {
-    reasoningEn += ` · ${lurker.playerName} lurking ${lurker.zone} (${lurker.nearestMateMeters}m split)`;
-    reasoningZh += ` · ${lurker.playerName} 单挂 ${lurker.zone} 牵制断后（距大部队 ${lurker.nearestMateMeters}m）`;
+    reasoningEn += povFiltered
+      ? ` · ${lurker.playerName} isolated in observed view at ${lurker.zone} (${lurker.nearestMateMeters}m split)`
+      : ` · ${lurker.playerName} lurking ${lurker.zone} (${lurker.nearestMateMeters}m split)`;
+    reasoningZh += povFiltered
+      ? ` · ${lurker.playerName} 已观测单走 ${lurker.zone}（距已知队友 ${lurker.nearestMateMeters}m）`
+      : ` · ${lurker.playerName} 单挂 ${lurker.zone} 牵制断后（距大部队 ${lurker.nearestMateMeters}m）`;
   } else if (anchor && !overload) {
-    reasoningEn += ` · ${anchor.playerName} solo-anchoring ${anchor.zone}`;
-    reasoningZh += ` · ${anchor.playerName} 孤点钉守 ${anchor.zone}`;
+    reasoningEn += povFiltered
+      ? ` · ${anchor.playerName} isolated in observed view at ${anchor.zone}`
+      : ` · ${anchor.playerName} solo-anchoring ${anchor.zone}`;
+    reasoningZh += povFiltered
+      ? ` · ${anchor.playerName} 已观测单防 ${anchor.zone}`
+      : ` · ${anchor.playerName} 孤点钉守 ${anchor.zone}`;
   }
 
   return {

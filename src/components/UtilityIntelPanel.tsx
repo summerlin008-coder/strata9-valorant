@@ -55,6 +55,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
         <button
           type="button"
           className={`intel-team-btn ${!isSelfScout ? 'active-opp' : ''}`}
+          aria-pressed={!isSelfScout}
           onClick={() =>
             onChangeFilter({ ...filter, team: 'OPP', playerName: 'ALL', abilityId: 'ALL' })
           }
@@ -64,6 +65,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
         <button
           type="button"
           className={`intel-team-btn ${isSelfScout ? 'active-c9' : ''}`}
+          aria-pressed={isSelfScout}
           onClick={() =>
             onChangeFilter({ ...filter, team: 'C9', playerName: 'ALL', abilityId: 'ALL' })
           }
@@ -80,6 +82,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
               key={s}
               type="button"
               className={`mini-chip ${filter.side === s ? 'active' : ''}`}
+              aria-pressed={filter.side === s}
               onClick={() => onChangeFilter({ ...filter, side: s })}
             >
               {s}
@@ -93,6 +96,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
               key={tw}
               type="button"
               className={`mini-chip mono ${filter.timeWindow === tw ? 'active' : ''}`}
+              aria-pressed={filter.timeWindow === tw}
               onClick={() => onChangeFilter({ ...filter, timeWindow: tw })}
             >
               {tw === 'all' ? (lang === 'zh' ? '全程' : 'All') : `${tw}s`}
@@ -104,12 +108,13 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
       {/* Category 1 Official Priority Chips (Placeable First!) */}
       <div className="intel-cat-row">
         {CATEGORY_META.map((c) => {
-          const count = c.id === 'all' ? report.totalCasts : report.categoryCounts[c.id] ?? 0;
+          const count = c.id === 'all' ? report.allCategoryTotal : report.categoryCounts[c.id] ?? 0;
           return (
             <button
               key={c.id}
               type="button"
               className={`cat-chip ${c.colorClass} ${filter.category === c.id ? 'active' : ''}`}
+              aria-pressed={filter.category === c.id}
               onClick={() =>
                 onChangeFilter({ ...filter, category: c.id, abilityId: 'ALL' })
               }
@@ -125,6 +130,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
       <div className="intel-select-row">
         <select
           className="intel-select"
+          aria-label={lang === 'zh' ? '按选手筛选道具' : 'Filter utility by player'}
           value={filter.playerName}
           onChange={(e) => onChangeFilter({ ...filter, playerName: e.target.value })}
         >
@@ -138,6 +144,7 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
 
         <select
           className="intel-select"
+          aria-label={lang === 'zh' ? '按技能筛选道具' : 'Filter utility by ability'}
           value={filter.abilityId}
           onChange={(e) => onChangeFilter({ ...filter, abilityId: e.target.value })}
         >
@@ -157,7 +164,14 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
           {lang === 'zh' ? '次施法' : 'casts'}
         </span>
         {report.supplementCoveragePct > 0 && (
-          <span className="sup-cov-tag sup-cov-ring">
+          <span
+            className="sup-cov-tag sup-cov-ring"
+            title={
+              lang === 'zh'
+                ? '具备有限 3D XYZ 视角向量并投射落点的技能占比'
+                : 'Share of filtered casts with finite 3D XYZ view vectors projected to landing point'
+            }
+          >
             <RadialRing
               pct={report.supplementCoveragePct}
               size={14}
@@ -182,57 +196,52 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
           report.clusters.map((cl) => {
             const isSelected = selectedClusterId === cl.id;
             return (
-              <div
-                key={cl.id}
-                className={`intel-card ${isSelected ? 'selected' : ''}`}
-                onClick={() => onSelectCluster(isSelected ? null : cl)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectCluster(isSelected ? null : cl);
-                  }
-                }}
-              >
-                <div className="intel-card-top">
-                  <span className={`intel-cat-pill cat-${cl.category}`}>
-                    {cl.category.toUpperCase()}
-                  </span>
-                  <div className="scout-conf-group">
-                    <span className="intel-ratio mono">
-                      {cl.roundsHit}/{cl.eligibleRounds}R
+              <div key={cl.id} className={`intel-card ${isSelected ? 'selected' : ''}`}>
+                <button
+                  type="button"
+                  className="intel-card-select-btn"
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCluster(isSelected ? null : cl)}
+                >
+                  <div className="intel-card-top">
+                    <span className={`intel-cat-pill cat-${cl.category}`}>
+                      {cl.category.toUpperCase()}
                     </span>
-                    <RadialRing
-                      pct={cl.roundRatePct}
-                      size={28}
-                      strokeWidth={2.6}
-                      color={isSelfScout ? '#00AEEF' : '#F59E0B'}
-                    />
+                    <div className="scout-conf-group">
+                      <span className="intel-ratio mono">
+                        {cl.roundsHit}/{cl.eligibleRounds}R
+                      </span>
+                      <RadialRing
+                        pct={cl.roundRatePct}
+                        size={28}
+                        strokeWidth={2.6}
+                        color={isSelfScout ? '#00AEEF' : '#F59E0B'}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                <div className="intel-card-title">
-                  {cl.playerName} <span className="intel-agent">({cl.agent})</span> ·{' '}
-                  <span className="intel-ability">{cl.abilityName}</span>
-                </div>
+                  <div className="intel-card-title">
+                    {cl.playerName} <span className="intel-agent">({cl.agent})</span> ·{' '}
+                    <span className="intel-ability">{cl.abilityName}</span>
+                  </div>
 
-                <div className="intel-card-insight">
-                  {lang === 'zh' ? cl.insightZh : cl.insightEn}
-                </div>
+                  <div className="intel-card-insight">
+                    {lang === 'zh' ? cl.insightZh : cl.insightEn}
+                  </div>
 
-                <div className="intel-card-counter">
-                  <span className="counter-tag">
-                    {isSelfScout
-                      ? lang === 'zh'
-                        ? '自检修正'
-                        : 'SELF-FIX'
-                      : lang === 'zh'
-                        ? '反制方案'
-                        : 'COUNTER'}
-                  </span>
-                  <span>{lang === 'zh' ? cl.counterZh : cl.counterEn}</span>
-                </div>
+                  <div className="intel-card-counter">
+                    <span className="counter-tag">
+                      {isSelfScout
+                        ? lang === 'zh'
+                          ? '自检修正'
+                          : 'SELF-FIX'
+                        : lang === 'zh'
+                          ? '反制方案'
+                          : 'COUNTER'}
+                    </span>
+                    <span>{lang === 'zh' ? cl.counterZh : cl.counterEn}</span>
+                  </div>
+                </button>
 
                 <div className="intel-card-footer">
                   <span className="mono intel-proof-meta">
@@ -242,8 +251,12 @@ export const UtilityIntelPanel: React.FC<UtilityIntelPanelProps> = ({
                   <button
                     type="button"
                     className="jump-proof-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    aria-label={
+                      lang === 'zh'
+                        ? `跳转证据 R${cl.proofRoundNumber} @ ${cl.proofTimeSec.toFixed(1)}s`
+                        : `Jump Proof R${cl.proofRoundNumber} @ ${cl.proofTimeSec.toFixed(1)}s`
+                    }
+                    onClick={() => {
                       onSelectCluster(cl);
                       onJumpToProof(cl.proofRoundNumber, cl.proofTimeSec, cl.zone);
                     }}

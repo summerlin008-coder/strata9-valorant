@@ -34,6 +34,72 @@ describe('utilityIntel — Category 1 Utility Placement & Placeable Intelligence
     });
     expect(selfReport.teamName).toBe('Cloud9');
     expect(selfReport.eligibleRounds).toBe(8);
+
+    // Category chip counts must reflect non-category filters (timeWindow) and All must equal their sum
+    const placeableOnly = analyzeUtilityPlacement(BUILTIN_SERIES.ascent, {
+      team: 'OPP',
+      side: 'ALL',
+      category: 'placeable',
+      timeWindow: 'all',
+      playerName: 'ALL',
+      abilityId: 'ALL',
+    });
+    const sumCategories = Object.values(placeableOnly.categoryCounts).reduce((a, b) => a + b, 0);
+    expect(placeableOnly.allCategoryTotal).toBe(sumCategories);
+    expect(placeableOnly.allCategoryTotal).toBeGreaterThan(placeableOnly.totalCasts);
+
+    const earlyOnly = analyzeUtilityPlacement(BUILTIN_SERIES.ascent, {
+      team: 'OPP',
+      side: 'ALL',
+      category: 'placeable',
+      timeWindow: '0-20',
+      playerName: 'ALL',
+      abilityId: 'ALL',
+    });
+    expect(earlyOnly.allCategoryTotal).toBeLessThan(placeableOnly.allCategoryTotal);
+
+    // has3DAim must require inferredLanding (valid 3D view), not merely a supplement match
+    const noViewSeries = {
+      ...BUILTIN_SERIES.ascent,
+      rounds: BUILTIN_SERIES.ascent.rounds.slice(0, 1).map((r) => ({
+        ...r,
+        abilities: r.abilities.map((ab) => ({ ...ab, inferredLanding: false, viewX: undefined, viewY: undefined })),
+      })),
+    };
+    const noViewReport = analyzeUtilityPlacement(noViewSeries, {
+      team: 'OPP',
+      side: 'ALL',
+      category: 'all',
+      timeWindow: 'all',
+      playerName: 'ALL',
+      abilityId: 'ALL',
+    });
+    expect(noViewReport.clusters.every((c) => c.has3DAim === false)).toBe(true);
+    expect(noViewReport.supplementCoveragePct).toBe(0);
+
+    // XY-only or missing has3DView flag must NOT claim 3D AIM even when inferredLanding is true
+    const xyOnlySeries = {
+      ...BUILTIN_SERIES.ascent,
+      rounds: BUILTIN_SERIES.ascent.rounds.slice(0, 1).map((r) => ({
+        ...r,
+        abilities: r.abilities.map((ab, idx) => ({
+          ...ab,
+          inferredLanding: true,
+          has3DView: idx === 0 ? false : undefined,
+          viewZ: undefined,
+        })),
+      })),
+    };
+    const xyOnlyReport = analyzeUtilityPlacement(xyOnlySeries, {
+      team: 'OPP',
+      side: 'ALL',
+      category: 'all',
+      timeWindow: 'all',
+      playerName: 'ALL',
+      abilityId: 'ALL',
+    });
+    expect(xyOnlyReport.clusters.every((c) => c.has3DAim === false)).toBe(true);
+    expect(xyOnlyReport.supplementCoveragePct).toBe(0);
   });
 
   const localDataDir = path.resolve(process.cwd(), '../stl-hackathon-2026-grid-starter');

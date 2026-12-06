@@ -481,6 +481,15 @@ export function parseGridInput(rawText: string): ParseGridResult {
           endY = endPt.y;
         }
 
+        const abilityNameRaw = typeof ev.abilityName === 'string' ? ev.abilityName : typeof ev.abilityId === 'string' ? ev.abilityId : '';
+        const abilityType = asAbilityType(ev.abilityType ?? ev.ability ?? ev.kind);
+        const revealsExplicit =
+          typeof ev.revealsLocation === 'boolean'
+            ? ev.revealsLocation
+            : abilityType === 'recon' &&
+              ['recon-bolt', 'zero-point', 'zero/point', 'haunt', 'owl-drone', 'trailblazer', 'seekers', 'neural-theft'].includes(
+                abilityNameRaw.toLowerCase().trim()
+              );
         const ability: AbilityEvent = {
           id: String(ev.id ?? `ab-${round.roundNumber}-${round.abilities.length + 1}`),
           t: typeof ev.t === 'number' ? ev.t : 0,
@@ -488,7 +497,8 @@ export function parseGridInput(rawText: string): ParseGridResult {
           team: asTeamId(ev.team),
           agent: String(ev.agent ?? 'Omen'),
           playerName: String(ev.playerName ?? ev.player ?? 'Player'),
-          type: asAbilityType(ev.abilityType ?? ev.ability ?? ev.kind),
+          type: abilityType,
+          revealsLocation: revealsExplicit,
           x: pt.x,
           y: pt.y,
           radius: typeof ev.radius === 'number' ? ev.radius : 0.055,

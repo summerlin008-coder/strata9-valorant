@@ -28,7 +28,10 @@ export type AbilityCategory =
   | 'stall'
   | 'flash'
   | 'movement'
-  | 'ultimate';
+  | 'ultimate'
+  | 'unknown';
+
+export type PositionPrecision = 'observed' | 'wall-occluded' | 'projected' | 'cast-only';
 
 export type SupplementQuality =
   | 'ok'
@@ -70,17 +73,19 @@ export interface PlayerSample {
   hasOdin?: boolean;
   ultReady?: boolean;
   abilityCharges?: number;
+  /** True on allowlisted Fog-of-War display records whose hidden combat/econ/aim fields were stripped */
+  redacted?: boolean;
 }
 
 export interface TelemetryTick {
-  /** Timestamp in seconds from round barrier drop (round-ended-freezetime = 0.0) */
+  /** Timestamp in seconds from round barrier drop (round-ended-freezetime = 0.0), or game-started-round when RoundData.missingFreezetime is true */
   t: number;
   players: PlayerSample[];
 }
 
 export interface AbilityEvent {
   id: string;
-  /** Cast timestamp in seconds from round barrier drop */
+  /** Cast timestamp in seconds from round barrier drop (or round start if missingFreezetime is true) */
   t: number;
   /** Active duration in seconds */
   duration: number;
@@ -94,6 +99,8 @@ export interface AbilityEvent {
   y: number;
   /** Normalized radius in [0, 1] map space */
   radius: number;
+  /** True when neither cast position nor supplement coordinates existed (countable only, no spatial marker) */
+  unlocated?: boolean;
   /** Optional end point for linear abilities like walls */
   endX?: number;
   endY?: number;
@@ -116,6 +123,10 @@ export interface AbilityEvent {
   velocityCmS?: number;
   supplementQuality?: SupplementQuality;
   inferredLanding?: boolean;
+  has3DView?: boolean;
+  /** True only for explicit recon/scan abilities that reveal enemy locations through Fog */
+  revealsLocation?: boolean;
+  positionPrecision?: PositionPrecision;
   preRoundSetup?: boolean;
 }
 
@@ -178,11 +189,19 @@ export interface TacticalPhase {
   code: TacticalPhaseCode;
   labelEn: string;
   labelZh: string;
+  /** Retrospective whole-round segmentation (hidden during live Team-POV Fog review) */
+  retrospective?: boolean;
 }
 
 export interface RoundData {
   roundNumber: number;
   durationSec: number;
+  /** Exact timestamp (sec from barrier drop, or round start if missingFreezetime is true) when team-won-round was observed */
+  winObservedAtSec?: number;
+  /** True when round duration was clamped due to sparse/anomalous timestamp gap */
+  durationClamped?: boolean;
+  /** True when freeze-end marker was absent and origin fell back to round start */
+  missingFreezetime?: boolean;
   c9Side: 'ATK' | 'DEF';
   winner: TeamId;
   winReason: 'elimination' | 'spike-detonated' | 'spike-defused' | 'time';
@@ -205,11 +224,23 @@ export interface RoundData {
   playbookTagZh?: string;
   sampleRateHz?: number;
   dataSource?: 'grid-real' | 'demo-preview';
+  scoreSource?: 'observed' | 'inferred';
+  sourceRoundNumber?: number;
+  sourceGameNumber?: number;
+  sourceSeriesId?: string;
 }
+
+export type SeriesSourceKind =
+  | 'demo-preview'
+  | 'local-catalog'
+  | 'local-aggregate'
+  | 'uploaded-grid'
+  | 'uploaded-compact';
 
 export interface MatchSeries {
   id: string;
   title: string;
+  finalScoreLabel?: string;
   map: MapId;
   c9TeamName: string;
   oppTeamName: string;
@@ -221,8 +252,15 @@ export interface MatchSeries {
   patch?: string;
   stage?: string;
   dataSource?: 'grid-real' | 'demo-preview';
+  sourceKind?: SeriesSourceKind;
   hasAbilitySupplement?: boolean;
+  supplementPoseCount?: number;
+  supplementAim3DCount?: number;
   sampleRateHz?: number;
+  sampleRateHzMin?: number;
+  sampleRateMeasured?: boolean;
+  isPartialMatch?: boolean;
+  isCompleteCoverage?: boolean;
 }
 
 export interface GridCatalogItem {
@@ -264,6 +302,10 @@ export interface ActiveAbilityState {
   remaining: number;
   /** Normalized progress in [0, 1] */
   progress: number;
+  /** False in Fog POV when enemy effect was spotted only after deployment (suppresses hidden timer/arc) */
+  onsetObserved?: boolean;
+  /** First timestamp (sec) this effect became observable in active POV */
+  observedAtSec?: number;
 }
 
 export type CoachBookmarkTag =
@@ -281,6 +323,6 @@ export interface CoachBookmark {
   tag: CoachBookmarkTag;
   note: string;
   scoreLabel: string;
-  wpPct: number;
+  wpPct: number | null;
   snapshotDataUrl?: string;
 }

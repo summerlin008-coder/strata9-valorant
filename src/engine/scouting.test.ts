@@ -89,4 +89,99 @@ describe('scouting — analyzeMatchScouting', () => {
     expect(report.heatmaps.defaultFootprint).toEqual([]);
     expect(report.heatmaps.utilityCasts).toEqual([]);
   });
+
+  it('tracks per-round attacker site win rates across halves and excludes unlocated abilities from utility heatmaps', () => {
+    const mixedHalfSeries: MatchSeries = {
+      id: 'mixed-halves',
+      title: 'Mixed Halves Test',
+      map: 'ascent',
+      c9TeamName: 'Cloud9',
+      oppTeamName: 'Opponent',
+      tournament: 'Scrim',
+      date: '2026-01-01',
+      rounds: [
+        {
+          roundNumber: 1,
+          c9Side: 'ATK',
+          winner: 'C9',
+          winReason: 'spike-detonated',
+          c9ScoreAfter: 1,
+          oppScoreAfter: 0,
+          c9Economy: 'full',
+          oppEconomy: 'full',
+          durationSec: 40,
+          targetSite: 'A',
+          ticks: [],
+          abilities: [
+            {
+              id: 'located-1',
+              t: 5,
+              duration: 12,
+              team: 'C9',
+              playerName: 'OXY',
+              agent: 'Jett',
+              abilityName: 'Cloudburst',
+              type: 'smoke',
+              category: 'smoke',
+              x: 0.35,
+              y: 0.25,
+              radius: 0.05,
+              zone: 'A-Main',
+            },
+            {
+              id: 'unlocated-1',
+              t: 7,
+              duration: 12,
+              team: 'OPP',
+              playerName: 'johnqt',
+              agent: 'Cypher',
+              abilityName: 'Trapwire',
+              type: 'trap',
+              category: 'placeable',
+              x: 0.5,
+              y: 0.5,
+              radius: 0.04,
+              zone: 'Unknown',
+              unlocated: true,
+            },
+          ],
+          kills: [],
+          spikeEvents: [{ t: 25, type: 'planted', site: 'A', x: 0.32, y: 0.22, playerName: 'OXY' }],
+          orbCaptures: [],
+          defuseAttempts: [],
+          damageEvents: [],
+          phases: [],
+        },
+        {
+          roundNumber: 13,
+          c9Side: 'DEF',
+          winner: 'OPP',
+          winReason: 'spike-detonated',
+          c9ScoreAfter: 6,
+          oppScoreAfter: 7,
+          c9Economy: 'full',
+          oppEconomy: 'full',
+          durationSec: 40,
+          targetSite: 'A',
+          ticks: [],
+          abilities: [],
+          kills: [],
+          spikeEvents: [{ t: 25, type: 'planted', site: 'A', x: 0.32, y: 0.22, playerName: 'zekken' }],
+          orbCaptures: [],
+          defuseAttempts: [],
+          damageEvents: [],
+          phases: [],
+        },
+      ],
+    };
+
+    const report = analyzeMatchScouting(mixedHalfSeries);
+    const siteA = report.siteSplits.find((s) => s.site === 'A');
+    expect(siteA).toBeDefined();
+    expect(siteA?.attempts).toBe(2);
+    expect(siteA?.wins).toBe(2);
+    expect(siteA?.winRatePct).toBe(100);
+    expect(report.heatmaps.utilityCasts).toHaveLength(1);
+    expect(report.heatmaps.utilityCasts[0].label).toBe('A-Main');
+  });
 });
