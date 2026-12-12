@@ -3,7 +3,7 @@
 > **Cloud9 × JetBrains: Sky's The Limit Hackathon 2026** — Category 1 (`VALORANT Tactical Scouting, Utility Placement & Operator Profiler`) + Bonus Track (`Best AI-Powered Workflow Story`)
 
 **Live Static Demo (Zero Setup):** https://summerlin008-coder.github.io/strata9-valorant/  
-**Demo Walkthrough (`91s` · `1280×720` · `30 fps`):** [Watch on YouTube](https://youtu.be/sKULFyTRG3Q) · [Local MP4](demo/Strata9_VCT_Demo_2026.mp4) ([Cover Thumbnail](demo/Strata9_VCT_Demo_2026_thumbnail.png))  
+**Demo Walkthrough (`91s` · `1280×720` · `30 fps`):** [Watch on YouTube](https://youtu.be/6PHxzvSoRfU) · [Local MP4](demo/Strata9_VCT_Demo_2026.mp4) ([Cover Thumbnail](demo/Strata9_VCT_Demo_2026_thumbnail.png))  
 **Audit & Design:** [`docs/CROSS_MODEL_REVIEW.md`](docs/CROSS_MODEL_REVIEW.md) (`97/100 PASS`) · [`DESIGN.md`](DESIGN.md) · [`docs/screenshots/`](docs/screenshots/)  
 **Bilingual Docs:** [English PRD & Architecture](docs/en/01_RESEARCH_AND_PRD.md) · [中文产品与架构文档](docs/zh/01_RESEARCH_AND_PRD.md) · [AI Workflow Story](AI_SHOWCASE.md) · [Changelog (EN)](docs/en/CHANGELOG.md) / [迭代日志 (中文)](docs/zh/CHANGELOG.md)
 
